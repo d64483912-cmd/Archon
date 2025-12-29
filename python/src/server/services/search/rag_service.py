@@ -16,7 +16,7 @@ import os
 from typing import Any
 
 from ...config.logfire_config import get_logger, safe_span
-from ...utils import get_supabase_client
+from ...utils import get_page_repository, get_supabase_client
 from ..embeddings.embedding_service import create_embedding
 from .agentic_rag_strategy import AgenticRAGStrategy
 
@@ -36,9 +36,18 @@ class RAGService:
     based on configuration settings.
     """
 
-    def __init__(self, supabase_client=None):
+    def __init__(self, supabase_client=None, page_repository=None):
         """Initialize RAG service as a coordinator for search strategies"""
         self.supabase_client = supabase_client or get_supabase_client()
+
+        # Initialize repository for page metadata lookups (backward-compatible)
+        self._page_repository = page_repository
+        try:
+            if self._page_repository is None:
+                self._page_repository = get_page_repository()
+        except Exception as e:
+            logger.debug(f"Page repository not available, using Supabase directly: {e}")
+            self._page_repository = None
 
         # Initialize base strategy (always needed)
         self.base_strategy = BaseSearchStrategy(self.supabase_client)
@@ -208,30 +217,57 @@ class RAGService:
             aggregate_score = avg_similarity * (1 + match_boost)
 
             # Query page by page_id if available, otherwise by URL
-            if data["page_id"]:
-                page_info = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .select("id, url, section_title, word_count")
-                    .eq("id", data["page_id"])
-                    .maybe_single()
-                    .execute()
-                )
-            else:
-                # Regular pages - exact URL match
-                page_info = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .select("id, url, section_title, word_count")
-                    .eq("url", data["url"])
-                    .maybe_single()
-                    .execute()
-                )
+            # Use repository if available, fall back to supabase_client
+            page_metadata = None
 
-            if page_info and page_info.data is not None:
+            if self._page_repository is not None:
+                # Use repository pattern
+                try:
+                    if data["page_id"]:
+                        page_metadata = await self._page_repository.get_page_by_id(data["page_id"])
+                    else:
+                        page_metadata = await self._page_repository.get_page_by_url(data["url"])
+                except Exception as e:
+                    logger.debug(f"Repository lookup failed, falling back to Supabase: {e}")
+                    page_metadata = None
+
+            # Fallback to direct Supabase if repository not available or failed
+            if page_metadata is None:
+                if data["page_id"]:
+                    page_info = (
+                        self.supabase_client.table("archon_page_metadata")
+                        .select("id, url, section_title, word_count")
+                        .eq("id", data["page_id"])
+                        .maybe_single()
+                        .execute()
+                    )
+                else:
+                    page_info = (
+                        self.supabase_client.table("archon_page_metadata")
+                        .select("id, url, section_title, word_count")
+                        .eq("url", data["url"])
+                        .maybe_single()
+                        .execute()
+                    )
+
+                if page_info and page_info.data is not None:
+                    page_results.append({
+                        "page_id": page_info.data["id"],
+                        "url": page_info.data["url"],
+                        "section_title": page_info.data.get("section_title"),
+                        "word_count": page_info.data.get("word_count", 0),
+                        "chunk_matches": data["chunk_matches"],
+                        "aggregate_similarity": aggregate_score,
+                        "average_similarity": avg_similarity,
+                        "source_id": data["source_id"],
+                    })
+            else:
+                # Use repository result
                 page_results.append({
-                    "page_id": page_info.data["id"],
-                    "url": page_info.data["url"],
-                    "section_title": page_info.data.get("section_title"),
-                    "word_count": page_info.data.get("word_count", 0),
+                    "page_id": page_metadata.id,
+                    "url": page_metadata.url,
+                    "section_title": page_metadata.section_title,
+                    "word_count": page_metadata.word_count,
                     "chunk_matches": data["chunk_matches"],
                     "aggregate_similarity": aggregate_score,
                     "average_similarity": avg_similarity,
