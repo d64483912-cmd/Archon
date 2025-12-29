@@ -59,8 +59,12 @@ class SearchResult(BaseModel):
         Returns:
             SearchResult instance
         """
+        # Convert id to string (database returns int, model expects str)
+        raw_id = result.get("id")
+        str_id = str(raw_id) if raw_id is not None else None
+
         return cls(
-            id=result.get("id"),
+            id=str_id,
             url=result.get("url", ""),
             content=result.get("content", ""),
             chunk_number=result.get("chunk_number", 0),

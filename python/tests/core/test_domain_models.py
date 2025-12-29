@@ -226,6 +226,22 @@ class TestSearchResult:
         assert result.url == ""  # Default empty string from from_rpc_result
         assert result.metadata == {}
 
+    def test_from_rpc_result_with_integer_id(self):
+        """Test that integer ID from database is converted to string."""
+        # Supabase returns integer IDs, but model expects string
+        rpc_row = {
+            "id": 42,  # Integer, not string
+            "content": "Content with int ID",
+            "url": "https://example.com/int-id",
+            "similarity": 0.85,
+        }
+
+        result = SearchResult.from_rpc_result(rpc_row)
+
+        # ID should be converted to string
+        assert result.id == "42"
+        assert isinstance(result.id, str)
+
     def test_model_dump(self):
         """Test conversion to dictionary using Pydantic model_dump."""
         result = SearchResult(
