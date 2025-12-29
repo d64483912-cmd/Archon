@@ -117,11 +117,11 @@ def get_embedding_service() -> "IEmbeddingService":
     if _embedding_service_instance is not None:
         return _embedding_service_instance
 
-    # Default to OpenAI embedding service
-    # This can be extended to support other providers
-    from .infrastructure.openai.embedding_service import OpenAIEmbeddingService
+    # Default to MockEmbeddingService for testing/development
+    # Production systems should use override_embedding_service() with real provider
+    from .infrastructure.memory.mock_embedding_service import MockEmbeddingService
 
-    _embedding_service_instance = OpenAIEmbeddingService()
+    _embedding_service_instance = MockEmbeddingService()
     return _embedding_service_instance
 
 
