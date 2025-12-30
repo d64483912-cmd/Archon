@@ -183,14 +183,21 @@ class TestInvalidConfiguration:
 
         assert "Unknown repository type" in str(exc_info.value)
 
-    def test_postgres_not_implemented(self):
-        """Test that postgres repository raises NotImplementedError."""
-        container.configure(repository_type="postgres")
+    def test_postgres_missing_credentials(self):
+        """Test that postgres repository raises ValueError without credentials."""
+        # Reset first to clear any cached instances
+        container.reset()
 
-        with pytest.raises(NotImplementedError) as exc_info:
-            container.get_page_repository()
+        # Mock env with postgres type but no credentials
+        with patch.dict(
+            os.environ,
+            {"REPOSITORY_TYPE": "postgres"},
+            clear=True,
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                container.get_page_repository()
 
-        assert "PostgresPageRepository is not yet implemented" in str(exc_info.value)
+            assert "POSTGRES_HOST" in str(exc_info.value) or "POSTGRES_URL" in str(exc_info.value)
 
 
 class TestSupabaseRepositoryRequirements:
