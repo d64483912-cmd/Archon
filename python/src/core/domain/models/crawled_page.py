@@ -109,7 +109,10 @@ class CrawledPage(BaseModel):
         if embedding:
             if embedding_column and embedding_column.startswith("embedding_"):
                 data[embedding_column] = embedding
-            else:
-                data["embedding"] = embedding
+            elif self.embedding_dimension:
+                # Use dimension-specific column when dimension is known
+                data[f"embedding_{self.embedding_dimension}"] = embedding
+            # Note: Generic 'embedding' column does not exist in schema
+            # Only dimension-specific columns are supported
 
         return data

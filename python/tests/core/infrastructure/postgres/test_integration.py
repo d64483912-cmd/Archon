@@ -52,13 +52,33 @@ async def repository():
 
 @pytest.fixture
 async def cleanup_repository(repository, test_source_id):
-    """Fixture that cleans up test data after each test."""
+    """Fixture that creates source and cleans up test data after each test."""
+    # Create source entry first (required for foreign key constraints)
+    pool = await repository._ensure_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO archon_sources (source_id, source_url, title)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (source_id) DO NOTHING
+            """,
+            test_source_id,
+            f"https://test-{test_source_id}.example.com",
+            f"Test Source {test_source_id}",
+        )
+
     yield repository
 
     # Cleanup all test data
     try:
         await repository.delete_chunks_by_source(test_source_id)
         await repository.delete_pages_by_source(test_source_id)
+        # Also delete the source
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM archon_sources WHERE source_id = $1",
+                test_source_id,
+            )
     except Exception:
         pass  # Ignore cleanup errors
 
@@ -348,6 +368,20 @@ class TestVectorSearchIntegration:
         repo = cleanup_repository
         other_source_id = f"other-{test_source_id}"
 
+        # Create other source first (for foreign key constraint)
+        pool = await repo._ensure_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO archon_sources (source_id, source_url, title)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (source_id) DO NOTHING
+                """,
+                other_source_id,
+                f"https://other-{test_source_id}.example.com",
+                f"Other Test Source {other_source_id}",
+            )
+
         # Insert chunk in test source
         chunk1 = CrawledPage(
             source_id=test_source_id,
@@ -379,8 +413,13 @@ class TestVectorSearchIntegration:
         for result in results:
             assert result.source_id == test_source_id
 
-        # Cleanup other source
+        # Cleanup other source (chunks and source entry)
         await repo.delete_chunks_by_source(other_source_id)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM archon_sources WHERE source_id = $1",
+                other_source_id,
+            )
 
     @pytest.mark.asyncio
     async def test_search_returns_ordered_by_similarity(self, cleanup_repository, test_source_id):

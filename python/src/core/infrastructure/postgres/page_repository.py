@@ -96,21 +96,32 @@ class PostgresPageRepository(IPageRepository):
             asyncpg connection pool
         """
         if self._pool is None:
-            self._pool = await asyncpg.create_pool(
-                self._connection_string,
-                min_size=2,
-                max_size=10,
-            )
 
-        if not self._initialized:
-            # Register vector type codec for pgvector
-            async with self._pool.acquire() as conn:
+            async def init_connection(conn):
+                """Initialize each connection with type codecs."""
+                # Register vector type codec for pgvector
                 await conn.set_type_codec(
                     "vector",
                     encoder=lambda v: f"[{','.join(map(str, v))}]",
                     decoder=lambda s: [float(x) for x in s[1:-1].split(",")],
                     schema="public",
+                    format="text",
                 )
+                # Register JSONB codec for proper dict handling
+                await conn.set_type_codec(
+                    "jsonb",
+                    encoder=json.dumps,
+                    decoder=json.loads,
+                    schema="pg_catalog",
+                    format="text",
+                )
+
+            self._pool = await asyncpg.create_pool(
+                self._connection_string,
+                min_size=2,
+                max_size=10,
+                init=init_connection,
+            )
             self._initialized = True
 
         return self._pool
@@ -136,6 +147,8 @@ class PostgresPageRepository(IPageRepository):
             dimension = len(embedding)
 
             # Call existing RPC function for vector search
+            # Note: Pass embedding as list - the type codec handles vector conversion
+            # Pass metadata as dict - the type codec handles jsonb conversion
             query = """
                 SELECT * FROM match_archon_crawled_pages_multi(
                     $1::vector, $2, $3, $4::jsonb, $5
@@ -145,10 +158,10 @@ class PostgresPageRepository(IPageRepository):
             async with pool.acquire() as conn:
                 rows = await conn.fetch(
                     query,
-                    f"[{','.join(map(str, embedding))}]",  # query_embedding as vector string
+                    embedding,  # query_embedding - codec handles conversion
                     dimension,  # embedding_dimension
                     match_count,  # match_count
-                    json.dumps(metadata_filter or {}),  # filter
+                    metadata_filter or {},  # filter - codec handles conversion
                     source_filter,  # source_filter
                 )
 
@@ -186,12 +199,8 @@ class PostgresPageRepository(IPageRepository):
         placeholders = [f"${i + 1}" for i in range(len(columns))]
         values = list(data.values())
 
-        # Handle embedding as vector string
-        for i, col in enumerate(columns):
-            if col.startswith("embedding") and isinstance(values[i], list):
-                values[i] = f"[{','.join(map(str, values[i]))}]"
-            elif col == "metadata" and isinstance(values[i], dict):
-                values[i] = json.dumps(values[i])
+        # Note: embedding and jsonb conversions are handled by asyncpg type codecs
+        # registered in init_connection()
 
         query = f"""
             INSERT INTO {self.CHUNKS_TABLE} ({', '.join(columns)})
@@ -308,10 +317,8 @@ class PostgresPageRepository(IPageRepository):
         placeholders = [f"${i + 1}" for i in range(len(columns))]
         values = list(data.values())
 
-        # Handle metadata as JSON
-        for i, col in enumerate(columns):
-            if col == "metadata" and isinstance(values[i], dict):
-                values[i] = json.dumps(values[i])
+        # Note: jsonb conversion is handled by asyncpg type codec
+        # registered in init_connection()
 
         # Build upsert query with ON CONFLICT
         update_cols = [f"{col} = EXCLUDED.{col}" for col in columns if col != "url"]
