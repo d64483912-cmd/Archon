@@ -5,6 +5,7 @@ Uses the Supabase Python client with RPC calls for vector similarity search.
 This is the current production backend for Archon.
 """
 
+import logging
 import os
 from typing import Any
 
@@ -12,6 +13,8 @@ from supabase import Client, create_client
 
 from ...domain.interfaces import IPageRepository
 from ...domain.models import CrawledPage, PageMetadata, SearchResult
+
+logger = logging.getLogger(__name__)
 
 
 def _get_supabase_client() -> Client:
@@ -121,7 +124,13 @@ class SupabasePageRepository(IPageRepository):
 
         except Exception as e:
             # Log error but return empty results for resilience
-            print(f"[ERROR] Vector search failed: {e}")
+            logger.error(
+                "Vector search failed: %s (match_count=%d, source_filter=%s)",
+                e,
+                match_count,
+                source_filter,
+                exc_info=True,
+            )
             return []
 
     async def insert_chunk(self, chunk: CrawledPage) -> str:
@@ -133,7 +142,9 @@ class SupabasePageRepository(IPageRepository):
         if response.data and len(response.data) > 0:
             return str(response.data[0].get("id", ""))
 
-        raise RuntimeError("Failed to insert chunk - no ID returned")
+        raise RuntimeError(
+            f"Failed to insert chunk - no ID returned (url={chunk.url}, source_id={chunk.source_id})"
+        )
 
     async def insert_chunks_batch(
         self,
@@ -197,7 +208,9 @@ class SupabasePageRepository(IPageRepository):
         if response.data and len(response.data) > 0:
             return str(response.data[0].get("id", ""))
 
-        raise RuntimeError("Failed to upsert page - no ID returned")
+        raise RuntimeError(
+            f"Failed to upsert page - no ID returned (url={page.url}, source_id={page.source_id})"
+        )
 
     async def upsert_pages_batch(self, pages: list[PageMetadata]) -> dict[str, str]:
         """Upsert multiple pages and return url->id mapping."""
