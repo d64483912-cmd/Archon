@@ -5,7 +5,6 @@ Tests CrawledPage, PageMetadata, and SearchResult models
 to ensure proper serialization and conversion.
 """
 
-import pytest
 
 from src.core.domain.models import CrawledPage, PageMetadata, SearchResult
 

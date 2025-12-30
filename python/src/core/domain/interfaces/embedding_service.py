@@ -8,6 +8,12 @@ Implementations can use OpenAI, local models, or mock services for testing.
 from abc import ABC, abstractmethod
 
 
+class EmbeddingError(Exception):
+    """Exception raised when embedding generation fails."""
+
+    pass
+
+
 class IEmbeddingService(ABC):
     """
     Abstract service for generating text embeddings.

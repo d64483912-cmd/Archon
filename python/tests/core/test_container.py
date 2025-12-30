@@ -168,7 +168,7 @@ class TestEmbeddingService:
         service = container.get_embedding_service()
 
         assert service is custom_service
-        assert service._dimension == 768
+        assert service.dimension == 768
 
 
 class TestInvalidConfiguration:

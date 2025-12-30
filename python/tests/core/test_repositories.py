@@ -6,7 +6,7 @@ Uses InMemoryPageRepository for testing without database dependencies.
 
 import pytest
 
-from src.core.domain.models import CrawledPage, PageMetadata, SearchResult
+from src.core.domain.models import CrawledPage, PageMetadata
 from src.core.infrastructure.memory.page_repository import InMemoryPageRepository
 
 

@@ -6,10 +6,11 @@ implementations must fulfill. They enable dependency inversion
 and make the system testable and backend-agnostic.
 """
 
-from .embedding_service import IEmbeddingService
+from .embedding_service import EmbeddingError, IEmbeddingService
 from .page_repository import IPageRepository
 
 __all__ = [
     "IPageRepository",
     "IEmbeddingService",
+    "EmbeddingError",
 ]
