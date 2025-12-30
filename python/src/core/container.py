@@ -82,9 +82,12 @@ def get_page_repository() -> "IPageRepository":
 
         _repository_instance = SupabasePageRepository()
     elif repo_type == "postgres":
-        from .infrastructure.postgres.page_repository import PostgresPageRepository
-
-        _repository_instance = PostgresPageRepository()
+        raise NotImplementedError(
+            "PostgresPageRepository is not yet implemented. "
+            "Use 'supabase' or 'memory' for REPOSITORY_TYPE, "
+            "or contribute the implementation at: "
+            "python/src/core/infrastructure/postgres/page_repository.py"
+        )
     elif repo_type == "memory":
         from .infrastructure.memory.page_repository import InMemoryPageRepository
 
