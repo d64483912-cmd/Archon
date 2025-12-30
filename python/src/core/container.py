@@ -90,10 +90,7 @@ def get_page_repository() -> "IPageRepository":
 
         _repository_instance = InMemoryPageRepository()
     else:
-        raise ValueError(
-            f"Unknown repository type: {repo_type}. "
-            "Valid options: 'supabase', 'postgres', 'memory'"
-        )
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
 
     return _repository_instance
 

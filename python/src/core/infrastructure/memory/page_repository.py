@@ -6,7 +6,7 @@ require any external database. Uses numpy for vector similarity.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -123,7 +123,7 @@ class InMemoryPageRepository(IPageRepository):
             "embedding": chunk.get_active_embedding(),
             "embedding_model": chunk.embedding_model,
             "embedding_dimension": chunk.embedding_dimension,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
 
         return chunk_id
@@ -143,11 +143,7 @@ class InMemoryPageRepository(IPageRepository):
     async def delete_chunks_by_url(self, urls: list[str]) -> int:
         """Delete chunks by URL."""
         urls_set = set(urls)
-        to_delete = [
-            chunk_id
-            for chunk_id, chunk_data in self._chunks.items()
-            if chunk_data.get("url") in urls_set
-        ]
+        to_delete = [chunk_id for chunk_id, chunk_data in self._chunks.items() if chunk_data.get("url") in urls_set]
 
         for chunk_id in to_delete:
             del self._chunks[chunk_id]
@@ -157,9 +153,7 @@ class InMemoryPageRepository(IPageRepository):
     async def delete_chunks_by_source(self, source_id: str) -> int:
         """Delete all chunks for a source."""
         to_delete = [
-            chunk_id
-            for chunk_id, chunk_data in self._chunks.items()
-            if chunk_data.get("source_id") == source_id
+            chunk_id for chunk_id, chunk_data in self._chunks.items() if chunk_data.get("source_id") == source_id
         ]
 
         for chunk_id in to_delete:
@@ -191,11 +185,7 @@ class InMemoryPageRepository(IPageRepository):
         if source_id is None:
             return len(self._chunks)
 
-        return sum(
-            1
-            for chunk_data in self._chunks.values()
-            if chunk_data.get("source_id") == source_id
-        )
+        return sum(1 for chunk_data in self._chunks.values() if chunk_data.get("source_id") == source_id)
 
     # =========================================================================
     # Page Operations
@@ -207,7 +197,7 @@ class InMemoryPageRepository(IPageRepository):
         existing_id = self._url_to_page_id.get(page.url)
         page_id = existing_id or page.id or str(uuid.uuid4())
 
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
 
         self._pages[page_id] = {
             "id": page_id,
@@ -294,11 +284,7 @@ class InMemoryPageRepository(IPageRepository):
 
     async def delete_pages_by_source(self, source_id: str) -> int:
         """Delete all pages for a source."""
-        to_delete = [
-            page_id
-            for page_id, page_data in self._pages.items()
-            if page_data.get("source_id") == source_id
-        ]
+        to_delete = [page_id for page_id, page_data in self._pages.items() if page_data.get("source_id") == source_id]
 
         for page_id in to_delete:
             page_data = self._pages[page_id]
@@ -313,7 +299,7 @@ class InMemoryPageRepository(IPageRepository):
         """Update the chunk_count for a page."""
         if page_id in self._pages:
             self._pages[page_id]["chunk_count"] = chunk_count
-            self._pages[page_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
+            self._pages[page_id]["updated_at"] = datetime.now(UTC).isoformat()
 
     # =========================================================================
     # Utility Operations

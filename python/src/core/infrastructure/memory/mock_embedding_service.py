@@ -66,12 +66,11 @@ class MockEmbeddingService(IEmbeddingService):
         Uses SHA-256 hash extended to fill the dimension.
         Values are normalized to [-1, 1] range.
         """
-        # Create hash of text
+        # Encode text for hashing
         text_bytes = text.encode("utf-8")
-        hash_bytes = hashlib.sha256(text_bytes).digest()
 
         # Extend hash to fill dimension
-        embedding = []
+        embedding: list[float] = []
         iteration = 0
 
         while len(embedding) < self._dimension:

@@ -28,9 +28,7 @@ def _get_supabase_client() -> Client:
     key = os.getenv("SUPABASE_SERVICE_KEY")
 
     if not url or not key:
-        raise ValueError(
-            "SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in environment variables"
-        )
+        raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set in environment variables")
 
     return create_client(url, key)
 
@@ -130,14 +128,10 @@ class SupabasePageRepository(IPageRepository):
         """Insert a single chunk."""
         data = chunk.to_insert_dict()
 
-        response = (
-            self._client.table(self.CHUNKS_TABLE)
-            .insert(data)
-            .execute()
-        )
+        response = self._client.table(self.CHUNKS_TABLE).insert(data).execute()
 
         if response.data and len(response.data) > 0:
-            return response.data[0].get("id", "")
+            return str(response.data[0].get("id", ""))
 
         raise RuntimeError("Failed to insert chunk - no ID returned")
 
@@ -152,11 +146,7 @@ class SupabasePageRepository(IPageRepository):
 
         data = [chunk.to_insert_dict(embedding_column) for chunk in chunks]
 
-        response = (
-            self._client.table(self.CHUNKS_TABLE)
-            .insert(data)
-            .execute()
-        )
+        response = self._client.table(self.CHUNKS_TABLE).insert(data).execute()
 
         return len(response.data) if response.data else 0
 
@@ -165,35 +155,19 @@ class SupabasePageRepository(IPageRepository):
         if not urls:
             return 0
 
-        response = (
-            self._client.table(self.CHUNKS_TABLE)
-            .delete()
-            .in_("url", urls)
-            .execute()
-        )
+        response = self._client.table(self.CHUNKS_TABLE).delete().in_("url", urls).execute()
 
         return len(response.data) if response.data else 0
 
     async def delete_chunks_by_source(self, source_id: str) -> int:
         """Delete all chunks for a source."""
-        response = (
-            self._client.table(self.CHUNKS_TABLE)
-            .delete()
-            .eq("source_id", source_id)
-            .execute()
-        )
+        response = self._client.table(self.CHUNKS_TABLE).delete().eq("source_id", source_id).execute()
 
         return len(response.data) if response.data else 0
 
     async def get_chunk_by_id(self, chunk_id: str) -> CrawledPage | None:
         """Get a chunk by ID."""
-        response = (
-            self._client.table(self.CHUNKS_TABLE)
-            .select("*")
-            .eq("id", chunk_id)
-            .single()
-            .execute()
-        )
+        response = self._client.table(self.CHUNKS_TABLE).select("*").eq("id", chunk_id).single().execute()
 
         if not response.data:
             return None
@@ -218,14 +192,10 @@ class SupabasePageRepository(IPageRepository):
         """Insert or update a page."""
         data = page.to_insert_dict()
 
-        response = (
-            self._client.table(self.PAGES_TABLE)
-            .upsert(data, on_conflict="url")
-            .execute()
-        )
+        response = self._client.table(self.PAGES_TABLE).upsert(data, on_conflict="url").execute()
 
         if response.data and len(response.data) > 0:
-            return response.data[0].get("id", "")
+            return str(response.data[0].get("id", ""))
 
         raise RuntimeError("Failed to upsert page - no ID returned")
 
@@ -236,11 +206,7 @@ class SupabasePageRepository(IPageRepository):
 
         data = [page.to_insert_dict() for page in pages]
 
-        response = (
-            self._client.table(self.PAGES_TABLE)
-            .upsert(data, on_conflict="url")
-            .execute()
-        )
+        response = self._client.table(self.PAGES_TABLE).upsert(data, on_conflict="url").execute()
 
         result = {}
         if response.data:
@@ -254,13 +220,7 @@ class SupabasePageRepository(IPageRepository):
 
     async def get_page_by_url(self, url: str) -> PageMetadata | None:
         """Get a page by URL."""
-        response = (
-            self._client.table(self.PAGES_TABLE)
-            .select("*")
-            .eq("url", url)
-            .single()
-            .execute()
-        )
+        response = self._client.table(self.PAGES_TABLE).select("*").eq("url", url).single().execute()
 
         if not response.data:
             return None
@@ -269,13 +229,7 @@ class SupabasePageRepository(IPageRepository):
 
     async def get_page_by_id(self, page_id: str) -> PageMetadata | None:
         """Get a page by ID."""
-        response = (
-            self._client.table(self.PAGES_TABLE)
-            .select("*")
-            .eq("id", page_id)
-            .single()
-            .execute()
-        )
+        response = self._client.table(self.PAGES_TABLE).select("*").eq("id", page_id).single().execute()
 
         if not response.data:
             return None
@@ -288,11 +242,7 @@ class SupabasePageRepository(IPageRepository):
         section_filter: str | None = None,
     ) -> list[PageMetadata]:
         """List all pages for a source."""
-        query = (
-            self._client.table(self.PAGES_TABLE)
-            .select("*")
-            .eq("source_id", source_id)
-        )
+        query = self._client.table(self.PAGES_TABLE).select("*").eq("source_id", source_id)
 
         if section_filter:
             query = query.eq("section_title", section_filter)
@@ -308,20 +258,13 @@ class SupabasePageRepository(IPageRepository):
 
     async def delete_pages_by_source(self, source_id: str) -> int:
         """Delete all pages for a source."""
-        response = (
-            self._client.table(self.PAGES_TABLE)
-            .delete()
-            .eq("source_id", source_id)
-            .execute()
-        )
+        response = self._client.table(self.PAGES_TABLE).delete().eq("source_id", source_id).execute()
 
         return len(response.data) if response.data else 0
 
     async def update_chunk_count(self, page_id: str, chunk_count: int) -> None:
         """Update the chunk_count for a page."""
-        self._client.table(self.PAGES_TABLE).update(
-            {"chunk_count": chunk_count}
-        ).eq("id", page_id).execute()
+        self._client.table(self.PAGES_TABLE).update({"chunk_count": chunk_count}).eq("id", page_id).execute()
 
     # =========================================================================
     # Utility Operations
