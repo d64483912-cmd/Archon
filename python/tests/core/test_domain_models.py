@@ -242,6 +242,32 @@ class TestSearchResult:
         assert result.id == "42"
         assert isinstance(result.id, str)
 
+    def test_from_postgres_row_with_none_id(self):
+        """Test that None ID is preserved in from_postgres_row (consistent with from_rpc_result)."""
+        row = {
+            "content": "Content without ID",
+            "url": "https://example.com/no-id",
+        }
+
+        result = SearchResult.from_postgres_row(row, similarity=0.75)
+
+        # ID should be None, not empty string
+        assert result.id is None
+        assert result.similarity == 0.75
+
+    def test_from_postgres_row_with_integer_id(self):
+        """Test that integer ID from PostgreSQL is converted to string."""
+        row = {
+            "id": 123,
+            "content": "Content with int ID",
+            "url": "https://example.com/pg-int-id",
+        }
+
+        result = SearchResult.from_postgres_row(row, similarity=0.80)
+
+        assert result.id == "123"
+        assert isinstance(result.id, str)
+
     def test_model_dump(self):
         """Test conversion to dictionary using Pydantic model_dump."""
         result = SearchResult(

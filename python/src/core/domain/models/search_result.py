@@ -86,8 +86,12 @@ class SearchResult(BaseModel):
         Returns:
             SearchResult instance
         """
+        # Convert id to string, preserving None (consistent with from_rpc_result)
+        raw_id = row.get("id")
+        str_id = str(raw_id) if raw_id is not None else None
+
         return cls(
-            id=str(row.get("id", "")),
+            id=str_id,
             url=row.get("url", ""),
             content=row.get("content", ""),
             chunk_number=row.get("chunk_number", 0),

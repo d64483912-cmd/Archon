@@ -149,6 +149,7 @@ def reset() -> None:
     Reset all instances and overrides.
 
     Call this in test teardown to ensure clean state.
+    Also clears REPOSITORY_TYPE env var to prevent test pollution.
     """
     global _repository_instance, _embedding_service_instance
     global _repository_override, _embedding_service_override
@@ -157,6 +158,9 @@ def reset() -> None:
     _embedding_service_instance = None
     _repository_override = None
     _embedding_service_override = None
+
+    # Clear environment variable to prevent test pollution
+    os.environ.pop("REPOSITORY_TYPE", None)
 
 
 def configure(
