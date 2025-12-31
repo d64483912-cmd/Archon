@@ -14,10 +14,20 @@ Archon is a knowledge management system with AI capabilities, built as a monolit
 
 ### Backend (`python/src/`)
 ```text
+core/                # Database abstraction layer (Repository Pattern)
+├── domain/
+│   ├── interfaces/  # Abstract repository interfaces (IPageRepository, etc.)
+│   └── models/      # Domain models (CrawledPage, Source, Project, etc.)
+├── infrastructure/
+│   ├── supabase/    # Supabase implementations
+│   ├── postgres/    # PostgreSQL implementations
+│   └── memory/      # In-memory implementations (testing)
+└── container.py     # Dependency injection container
+
 server/              # Main FastAPI application
 ├── api_routes/      # HTTP endpoints
-├── services/        # Business logic
-├── models/          # Data models
+├── services/        # Business logic (uses repositories)
+├── models/          # API models
 ├── config/          # Configuration
 ├── middleware/      # Request processing
 └── utils/           # Shared utilities
@@ -86,8 +96,14 @@ Pattern: `{METHOD} /api/{resource}/{id?}/{sub-resource?}`
 ### Service Layer
 **Pattern**: `python/src/server/services/{feature}_service.py`
 - Handles business logic
-- Database operations via Supabase client
+- Database operations via repository interfaces (not direct Supabase calls)
 - Returns typed responses
+
+### Repository Layer
+**Pattern**: `python/src/core/infrastructure/{backend}/{entity}_repository.py`
+- Abstracts database operations behind interfaces
+- Enables switching between Supabase, PostgreSQL, or in-memory backends
+- Dependency injection via `get_*_repository()` functions in container.py
 
 ## Frontend Architecture
 
@@ -118,18 +134,37 @@ features/{feature}/
 
 ## Database
 
-**Provider**: Supabase (PostgreSQL + pgvector)
-**Client**: `python/src/server/config/database.py`
+**Backends**: Supabase (default) or PostgreSQL direct (via REPOSITORY_TYPE env var)
+**Abstraction**: Repository Pattern in `python/src/core/`
+
+### Repository Interfaces
+All database access goes through abstract interfaces:
+- `IPageRepository` - Crawled pages and chunks
+- `ISourceRepository` - Knowledge sources
+- `ICodeExampleRepository` - Code examples
+- `IProjectRepository` - Projects
+- `ITaskRepository` - Tasks
+- `ISettingsRepository` - Application settings
+- `IVersionRepository` - Document versions
+- `IPromptRepository` - AI prompts
+- `IMigrationRepository` - Migration tracking
 
 ### Main Tables
-- `sources` - Knowledge sources
-- `documents` - Document chunks with embeddings
-- `code_examples` - Extracted code
+- `archon_sources` - Knowledge sources
+- `archon_crawled_pages` - Document chunks with embeddings
+- `archon_code_examples` - Extracted code
 - `archon_projects` - Projects
 - `archon_tasks` - Tasks
 - `archon_document_versions` - Version history
+- `archon_settings` - Application settings
 
 ## Key Architectural Decisions
+
+### Repository Pattern
+Database operations abstracted behind interfaces. Services use `get_*_repository()` to obtain implementations. Enables:
+- Backend switching (Supabase ↔ PostgreSQL) via `REPOSITORY_TYPE` env var
+- In-memory repositories for unit testing
+- No direct database calls in service layer
 
 ### Vertical Slices
 Features own their entire stack (UI → API → DB). See any `features/{feature}/` directory.
@@ -165,7 +200,9 @@ Single Docker Compose deployment with all services.
 ## Configuration
 
 ### Environment Variables
-**Required**: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`
+**Required**: `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` (when using Supabase backend)
+**Database Backend**: `REPOSITORY_TYPE` - "supabase" (default), "postgres", or "memory"
+**PostgreSQL Direct**: `POSTGRES_URL` or individual `POSTGRES_*` variables
 **Optional**: See `.env.example`
 
 ### Feature Flags
