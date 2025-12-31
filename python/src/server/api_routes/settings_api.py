@@ -15,6 +15,8 @@ from pydantic import BaseModel
 
 # Import logging
 from ..config.logfire_config import logfire
+from src.core import get_settings_repository
+
 from ..services.credential_service import credential_service, initialize_credentials
 from ..utils import get_supabase_client
 
@@ -308,13 +310,9 @@ async def database_metrics():
             pages_response.count if pages_response.count is not None else 0
         )
 
-        # Get settings count
-        settings_response = (
-            supabase_client.table("archon_settings").select("id", count="exact").execute()
-        )
-        tables_info["settings"] = (
-            settings_response.count if settings_response.count is not None else 0
-        )
+        # Get settings count using repository
+        settings_repo = get_settings_repository()
+        tables_info["settings"] = await settings_repo.count_settings()
 
         total_records = sum(tables_info.values())
         logfire.info(

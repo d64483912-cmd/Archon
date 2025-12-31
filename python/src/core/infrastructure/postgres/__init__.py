@@ -5,6 +5,20 @@ Uses asyncpg with pgvector extension for direct PostgreSQL access.
 This is the target backend for self-hosted deployments.
 """
 
+from .code_example_repository import PostgresCodeExampleRepository
 from .page_repository import PostgresPageRepository
+from .project_repository import PostgresProjectRepository
+from .settings_repository import PostgresSettingsRepository
+from .source_repository import PostgresSourceRepository
+from .task_repository import PostgresTaskRepository
+from .version_repository import PostgresVersionRepository
 
-__all__ = ["PostgresPageRepository"]
+__all__ = [
+    "PostgresCodeExampleRepository",
+    "PostgresPageRepository",
+    "PostgresProjectRepository",
+    "PostgresSettingsRepository",
+    "PostgresSourceRepository",
+    "PostgresTaskRepository",
+    "PostgresVersionRepository",
+]

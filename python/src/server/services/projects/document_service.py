@@ -221,20 +221,35 @@ class DocumentService:
             # Create version snapshot if requested
             if create_version and current_docs:
                 try:
+                    import asyncio
+
                     from .versioning_service import VersioningService
 
-                    versioning = VersioningService(self.supabase_client)
+                    versioning = VersioningService()
 
                     change_summary = self._build_change_summary(doc_id, update_fields)
-                    versioning.create_version(
-                        project_id=project_id,
-                        field_name="docs",
-                        content=current_docs,
-                        change_summary=change_summary,
-                        change_type="update",
-                        document_id=doc_id,
-                        created_by=update_fields.get("author", "system"),
-                    )
+
+                    # Run async version creation
+                    async def create_version_async():
+                        await versioning.create_version(
+                            project_id=project_id,
+                            field_name="docs",
+                            content=current_docs,
+                            change_summary=change_summary,
+                            change_type="update",
+                            document_id=doc_id,
+                            created_by=update_fields.get("author", "system"),
+                        )
+
+                    # Check if we're in an async context
+                    try:
+                        loop = asyncio.get_running_loop()
+                        # We're in an async context, schedule the task
+                        asyncio.create_task(create_version_async())
+                    except RuntimeError:
+                        # No running event loop, run synchronously
+                        asyncio.run(create_version_async())
+
                 except Exception as version_error:
                     logger.warning(
                         f"Version creation failed for document {doc_id}: {version_error}"

@@ -29,14 +29,35 @@ import os
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .domain.interfaces import IEmbeddingService, IPageRepository
+    from .domain.interfaces import (
+        ICodeExampleRepository,
+        IEmbeddingService,
+        IPageRepository,
+        IProjectRepository,
+        ISettingsRepository,
+        ISourceRepository,
+        ITaskRepository,
+        IVersionRepository,
+    )
 
 # Singleton instances
 _repository_instance: "IPageRepository | None" = None
+_source_repository_instance: "ISourceRepository | None" = None
+_code_example_repository_instance: "ICodeExampleRepository | None" = None
+_project_repository_instance: "IProjectRepository | None" = None
+_task_repository_instance: "ITaskRepository | None" = None
+_version_repository_instance: "IVersionRepository | None" = None
+_settings_repository_instance: "ISettingsRepository | None" = None
 _embedding_service_instance: "IEmbeddingService | None" = None
 
 # Override instances for testing
 _repository_override: "IPageRepository | None" = None
+_source_repository_override: "ISourceRepository | None" = None
+_code_example_repository_override: "ICodeExampleRepository | None" = None
+_project_repository_override: "IProjectRepository | None" = None
+_task_repository_override: "ITaskRepository | None" = None
+_version_repository_override: "IVersionRepository | None" = None
+_settings_repository_override: "ISettingsRepository | None" = None
 _embedding_service_override: "IEmbeddingService | None" = None
 
 
@@ -95,6 +116,268 @@ def get_page_repository() -> "IPageRepository":
     return _repository_instance
 
 
+def get_source_repository() -> "ISourceRepository":
+    """
+    Get the source repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        ISourceRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _source_repository_instance
+
+    # Check for test override first
+    if _source_repository_override is not None:
+        return _source_repository_override
+
+    # Return cached instance if available
+    if _source_repository_instance is not None:
+        return _source_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.source_repository import SupabaseSourceRepository
+
+        _source_repository_instance = SupabaseSourceRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.source_repository import PostgresSourceRepository
+
+        _source_repository_instance = PostgresSourceRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemorySourceRepository
+        raise NotImplementedError("InMemorySourceRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _source_repository_instance
+
+
+def get_code_example_repository() -> "ICodeExampleRepository":
+    """
+    Get the code example repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        ICodeExampleRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _code_example_repository_instance
+
+    # Check for test override first
+    if _code_example_repository_override is not None:
+        return _code_example_repository_override
+
+    # Return cached instance if available
+    if _code_example_repository_instance is not None:
+        return _code_example_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.code_example_repository import SupabaseCodeExampleRepository
+
+        _code_example_repository_instance = SupabaseCodeExampleRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.code_example_repository import PostgresCodeExampleRepository
+
+        _code_example_repository_instance = PostgresCodeExampleRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemoryCodeExampleRepository
+        raise NotImplementedError("InMemoryCodeExampleRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _code_example_repository_instance
+
+
+def get_project_repository() -> "IProjectRepository":
+    """
+    Get the project repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        IProjectRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _project_repository_instance
+
+    # Check for test override first
+    if _project_repository_override is not None:
+        return _project_repository_override
+
+    # Return cached instance if available
+    if _project_repository_instance is not None:
+        return _project_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        # TODO: Implement SupabaseProjectRepository
+        raise NotImplementedError("SupabaseProjectRepository not yet implemented")
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.project_repository import PostgresProjectRepository
+
+        _project_repository_instance = PostgresProjectRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemoryProjectRepository
+        raise NotImplementedError("InMemoryProjectRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _project_repository_instance
+
+
+def get_task_repository() -> "ITaskRepository":
+    """
+    Get the task repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        ITaskRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _task_repository_instance
+
+    # Check for test override first
+    if _task_repository_override is not None:
+        return _task_repository_override
+
+    # Return cached instance if available
+    if _task_repository_instance is not None:
+        return _task_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        # TODO: Implement SupabaseTaskRepository
+        raise NotImplementedError("SupabaseTaskRepository not yet implemented")
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.task_repository import PostgresTaskRepository
+
+        _task_repository_instance = PostgresTaskRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemoryTaskRepository
+        raise NotImplementedError("InMemoryTaskRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _task_repository_instance
+
+
+def get_version_repository() -> "IVersionRepository":
+    """
+    Get the version repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        IVersionRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _version_repository_instance
+
+    # Check for test override first
+    if _version_repository_override is not None:
+        return _version_repository_override
+
+    # Return cached instance if available
+    if _version_repository_instance is not None:
+        return _version_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.version_repository import SupabaseVersionRepository
+
+        _version_repository_instance = SupabaseVersionRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.version_repository import PostgresVersionRepository
+
+        _version_repository_instance = PostgresVersionRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemoryVersionRepository
+        raise NotImplementedError("InMemoryVersionRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _version_repository_instance
+
+
+def get_settings_repository() -> "ISettingsRepository":
+    """
+    Get the settings repository instance.
+
+    Creates a singleton instance based on REPOSITORY_TYPE.
+    Test overrides take precedence.
+
+    Returns:
+        ISettingsRepository implementation
+
+    Raises:
+        ValueError: If unknown repository type
+        ImportError: If required backend is not installed
+    """
+    global _settings_repository_instance
+
+    # Check for test override first
+    if _settings_repository_override is not None:
+        return _settings_repository_override
+
+    # Return cached instance if available
+    if _settings_repository_instance is not None:
+        return _settings_repository_instance
+
+    # Create new instance based on type
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.settings_repository import SupabaseSettingsRepository
+
+        _settings_repository_instance = SupabaseSettingsRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.settings_repository import PostgresSettingsRepository
+
+        _settings_repository_instance = PostgresSettingsRepository()
+    elif repo_type == "memory":
+        # TODO: Implement InMemorySettingsRepository
+        raise NotImplementedError("InMemorySettingsRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _settings_repository_instance
+
+
 def get_embedding_service() -> "IEmbeddingService":
     """
     Get the embedding service instance.
@@ -124,13 +407,35 @@ def get_embedding_service() -> "IEmbeddingService":
 
 def override_repository(repository: "IPageRepository") -> None:
     """
-    Override the repository for testing.
+    Override the page repository for testing.
 
     Args:
         repository: Repository instance to use
     """
     global _repository_override
     _repository_override = repository
+
+
+def override_project_repository(repository: "IProjectRepository") -> None:
+    """
+    Override the project repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _project_repository_override
+    _project_repository_override = repository
+
+
+def override_task_repository(repository: "ITaskRepository") -> None:
+    """
+    Override the task repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _task_repository_override
+    _task_repository_override = repository
 
 
 def override_embedding_service(service: "IEmbeddingService") -> None:
@@ -144,6 +449,50 @@ def override_embedding_service(service: "IEmbeddingService") -> None:
     _embedding_service_override = service
 
 
+def override_source_repository(repository: "ISourceRepository") -> None:
+    """
+    Override the source repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _source_repository_override
+    _source_repository_override = repository
+
+
+def override_code_example_repository(repository: "ICodeExampleRepository") -> None:
+    """
+    Override the code example repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _code_example_repository_override
+    _code_example_repository_override = repository
+
+
+def override_version_repository(repository: "IVersionRepository") -> None:
+    """
+    Override the version repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _version_repository_override
+    _version_repository_override = repository
+
+
+def override_settings_repository(repository: "ISettingsRepository") -> None:
+    """
+    Override the settings repository for testing.
+
+    Args:
+        repository: Repository instance to use
+    """
+    global _settings_repository_override
+    _settings_repository_override = repository
+
+
 def reset() -> None:
     """
     Reset all instances and overrides.
@@ -152,11 +501,29 @@ def reset() -> None:
     Also clears REPOSITORY_TYPE env var to prevent test pollution.
     """
     global _repository_instance, _embedding_service_instance
+    global _project_repository_instance, _task_repository_instance
+    global _source_repository_instance, _code_example_repository_instance
+    global _version_repository_instance, _settings_repository_instance
     global _repository_override, _embedding_service_override
+    global _project_repository_override, _task_repository_override
+    global _source_repository_override, _code_example_repository_override
+    global _version_repository_override, _settings_repository_override
 
     _repository_instance = None
+    _project_repository_instance = None
+    _task_repository_instance = None
+    _source_repository_instance = None
+    _code_example_repository_instance = None
+    _version_repository_instance = None
+    _settings_repository_instance = None
     _embedding_service_instance = None
     _repository_override = None
+    _project_repository_override = None
+    _task_repository_override = None
+    _source_repository_override = None
+    _code_example_repository_override = None
+    _version_repository_override = None
+    _settings_repository_override = None
     _embedding_service_override = None
 
     # Clear environment variable to prevent test pollution
@@ -179,5 +546,14 @@ def configure(
 
     if force_reinit:
         global _repository_instance, _embedding_service_instance
+        global _project_repository_instance, _task_repository_instance
+        global _source_repository_instance, _code_example_repository_instance
+        global _version_repository_instance, _settings_repository_instance
         _repository_instance = None
+        _project_repository_instance = None
+        _task_repository_instance = None
+        _source_repository_instance = None
+        _code_example_repository_instance = None
+        _version_repository_instance = None
+        _settings_repository_instance = None
         _embedding_service_instance = None

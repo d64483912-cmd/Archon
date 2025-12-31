@@ -4,12 +4,16 @@ Project Service Module for Archon
 This module provides core business logic for project operations that can be
 shared between MCP tools and FastAPI endpoints. It follows the pattern of
 separating business logic from transport-specific code.
+
+Uses IProjectRepository for database abstraction - supports Supabase, PostgreSQL,
+or in-memory backends based on REPOSITORY_TYPE environment variable.
 """
 
-# Removed direct logging import - using unified config
-from datetime import datetime
 from typing import Any
 
+from src.core import get_project_repository
+from src.core.domain.interfaces import IProjectRepository
+from src.core.domain.models import Project
 from src.server.utils import get_supabase_client
 
 from ...config.logfire_config import get_logger
@@ -20,13 +24,28 @@ logger = get_logger(__name__)
 class ProjectService:
     """Service class for project operations"""
 
-    def __init__(self, supabase_client=None):
-        """Initialize with optional supabase client"""
-        self.supabase_client = supabase_client or get_supabase_client()
-
-    def create_project(self, title: str, github_repo: str = None) -> tuple[bool, dict[str, Any]]:
+    def __init__(
+        self,
+        project_repository: IProjectRepository | None = None,
+        supabase_client=None,
+    ):
         """
-        Create a new project with optional PRD and GitHub repo.
+        Initialize with optional repository.
+
+        Args:
+            project_repository: Repository for project operations. If None, uses container.
+            supabase_client: Legacy Supabase client for cross-table queries (sources).
+        """
+        self.project_repository = project_repository or get_project_repository()
+        # Keep supabase_client for cross-table queries (project_sources, sources)
+        # These will be refactored when source repositories are implemented
+        self._supabase_client = supabase_client or get_supabase_client()
+
+    async def create_project(
+        self, title: str, github_repo: str = None
+    ) -> tuple[bool, dict[str, Any]]:
+        """
+        Create a new project with optional GitHub repo.
 
         Returns:
             Tuple of (success, result_dict)
@@ -34,38 +53,29 @@ class ProjectService:
         try:
             # Validate inputs
             if not title or not isinstance(title, str) or len(title.strip()) == 0:
-                return False, {"error": "Project title is required and must be a non-empty string"}
+                return False, {
+                    "error": "Project title is required and must be a non-empty string"
+                }
 
-            # Create project data
-            project_data = {
-                "title": title.strip(),
-                "docs": [],  # Will add PRD document after creation
-                "features": [],
-                "data": [],
-                "created_at": datetime.now().isoformat(),
-                "updated_at": datetime.now().isoformat(),
-            }
+            # Create project model
+            project = Project(
+                title=title.strip(),
+                github_repo=github_repo.strip() if github_repo else None,
+                docs=[],
+                features=[],
+                data=[],
+            )
 
-            if github_repo and isinstance(github_repo, str) and len(github_repo.strip()) > 0:
-                project_data["github_repo"] = github_repo.strip()
-
-            # Insert project
-            response = self.supabase_client.table("archon_projects").insert(project_data).execute()
-
-            if not response.data:
-                logger.error("Supabase returned empty data for project creation")
-                return False, {"error": "Failed to create project - database returned no data"}
-
-            project = response.data[0]
-            project_id = project["id"]
-            logger.info(f"Project created successfully with ID: {project_id}")
+            # Create via repository
+            created_project = await self.project_repository.create(project)
+            logger.info(f"Project created successfully with ID: {created_project.id}")
 
             return True, {
                 "project": {
-                    "id": project_id,
-                    "title": project["title"],
-                    "github_repo": project.get("github_repo"),
-                    "created_at": project["created_at"],
+                    "id": created_project.id,
+                    "title": created_project.title,
+                    "github_repo": created_project.github_repo,
+                    "created_at": created_project.created_at,
                 }
             }
 
@@ -73,7 +83,9 @@ class ProjectService:
             logger.error(f"Error creating project: {e}")
             return False, {"error": f"Database error: {str(e)}"}
 
-    def list_projects(self, include_content: bool = True) -> tuple[bool, dict[str, Any]]:
+    async def list_projects(
+        self, include_content: bool = True
+    ) -> tuple[bool, dict[str, Any]]:
         """
         List all projects.
 
@@ -85,60 +97,50 @@ class ProjectService:
             Tuple of (success, result_dict)
         """
         try:
-            if include_content:
-                # Current behavior - maintain backward compatibility
-                response = (
-                    self.supabase_client.table("archon_projects")
-                    .select("*")
-                    .order("created_at", desc=True)
-                    .execute()
-                )
+            # Get all projects from repository
+            all_projects = await self.project_repository.get_all(
+                include_content=include_content
+            )
 
+            if include_content:
+                # Full project data
                 projects = []
-                for project in response.data:
+                for project in all_projects:
                     projects.append({
-                        "id": project["id"],
-                        "title": project["title"],
-                        "github_repo": project.get("github_repo"),
-                        "created_at": project["created_at"],
-                        "updated_at": project["updated_at"],
-                        "pinned": project.get("pinned", False),
-                        "description": project.get("description", ""),
-                        "docs": project.get("docs", []),
-                        "features": project.get("features", []),
-                        "data": project.get("data", []),
+                        "id": project.id,
+                        "title": project.title,
+                        "github_repo": project.github_repo,
+                        "created_at": project.created_at,
+                        "updated_at": project.updated_at,
+                        "pinned": project.pinned,
+                        "description": project.description or "",
+                        "docs": project.docs,
+                        "features": project.features if isinstance(project.features, list) else [],
+                        "data": project.data if isinstance(project.data, list) else [],
                     })
             else:
-                # Lightweight response for MCP - fetch all data but only return metadata + stats
-                # FIXED: N+1 query problem - now using single query
-                response = (
-                    self.supabase_client.table("archon_projects")
-                    .select("*")  # Fetch all fields in single query
-                    .order("created_at", desc=True)
-                    .execute()
-                )
-
+                # Lightweight response with stats
                 projects = []
-                for project in response.data:
-                    # Calculate counts from fetched data (no additional queries)
-                    docs_count = len(project.get("docs", []))
-                    features_count = len(project.get("features", []))
-                    has_data = bool(project.get("data", []))
+                for project in all_projects:
+                    docs_count = len(project.docs) if isinstance(project.docs, list) else 0
+                    features = project.features if isinstance(project.features, list) else []
+                    features_count = len(features)
+                    data = project.data if isinstance(project.data, list) else []
+                    has_data = bool(data)
 
-                    # Return only metadata + stats, excluding large JSONB fields
                     projects.append({
-                        "id": project["id"],
-                        "title": project["title"],
-                        "github_repo": project.get("github_repo"),
-                        "created_at": project["created_at"],
-                        "updated_at": project["updated_at"],
-                        "pinned": project.get("pinned", False),
-                        "description": project.get("description", ""),
+                        "id": project.id,
+                        "title": project.title,
+                        "github_repo": project.github_repo,
+                        "created_at": project.created_at,
+                        "updated_at": project.updated_at,
+                        "pinned": project.pinned,
+                        "description": project.description or "",
                         "stats": {
                             "docs_count": docs_count,
                             "features_count": features_count,
-                            "has_data": has_data
-                        }
+                            "has_data": has_data,
+                        },
                     })
 
             return True, {"projects": projects, "total_count": len(projects)}
@@ -147,7 +149,7 @@ class ProjectService:
             logger.error(f"Error listing projects: {e}")
             return False, {"error": f"Error listing projects: {str(e)}"}
 
-    def get_project(self, project_id: str) -> tuple[bool, dict[str, Any]]:
+    async def get_project(self, project_id: str) -> tuple[bool, dict[str, Any]]:
         """
         Get a specific project by ID.
 
@@ -155,26 +157,33 @@ class ProjectService:
             Tuple of (success, result_dict)
         """
         try:
-            response = (
-                self.supabase_client.table("archon_projects")
-                .select("*")
-                .eq("id", project_id)
-                .execute()
-            )
+            project = await self.project_repository.get_by_id(project_id)
 
-            if response.data:
-                project = response.data[0]
+            if project:
+                # Convert to dict
+                project_dict = {
+                    "id": project.id,
+                    "title": project.title,
+                    "description": project.description,
+                    "github_repo": project.github_repo,
+                    "docs": project.docs,
+                    "features": project.features,
+                    "data": project.data,
+                    "pinned": project.pinned,
+                    "created_at": project.created_at,
+                    "updated_at": project.updated_at,
+                }
 
-                # Get linked sources
+                # Get linked sources (cross-table query - will be refactored with source repository)
                 technical_sources = []
                 business_sources = []
 
                 try:
                     # Get source IDs from project_sources table
                     sources_response = (
-                        self.supabase_client.table("archon_project_sources")
+                        self._supabase_client.table("archon_project_sources")
                         .select("source_id, notes")
-                        .eq("project_id", project["id"])
+                        .eq("project_id", project.id)
                         .execute()
                     )
 
@@ -191,7 +200,7 @@ class ProjectService:
                     # Fetch full source objects
                     if technical_source_ids:
                         tech_sources_response = (
-                            self.supabase_client.table("archon_sources")
+                            self._supabase_client.table("archon_sources")
                             .select("*")
                             .in_("source_id", technical_source_ids)
                             .execute()
@@ -200,7 +209,7 @@ class ProjectService:
 
                     if business_source_ids:
                         biz_sources_response = (
-                            self.supabase_client.table("archon_sources")
+                            self._supabase_client.table("archon_sources")
                             .select("*")
                             .in_("source_id", business_source_ids)
                             .execute()
@@ -209,14 +218,14 @@ class ProjectService:
 
                 except Exception as e:
                     logger.warning(
-                        f"Failed to retrieve linked sources for project {project['id']}: {e}"
+                        f"Failed to retrieve linked sources for project {project.id}: {e}"
                     )
 
                 # Add sources to project data
-                project["technical_sources"] = technical_sources
-                project["business_sources"] = business_sources
+                project_dict["technical_sources"] = technical_sources
+                project_dict["business_sources"] = business_sources
 
-                return True, {"project": project}
+                return True, {"project": project_dict}
             else:
                 return False, {"error": f"Project with ID {project_id} not found"}
 
@@ -224,7 +233,7 @@ class ProjectService:
             logger.error(f"Error getting project: {e}")
             return False, {"error": f"Error getting project: {str(e)}"}
 
-    def delete_project(self, project_id: str) -> tuple[bool, dict[str, Any]]:
+    async def delete_project(self, project_id: str) -> tuple[bool, dict[str, Any]]:
         """
         Delete a project and all its associated tasks.
 
@@ -233,45 +242,41 @@ class ProjectService:
         """
         try:
             # First, check if project exists
-            check_response = (
-                self.supabase_client.table("archon_projects")
-                .select("id")
-                .eq("id", project_id)
-                .execute()
-            )
-            if not check_response.data:
+            exists = await self.project_repository.exists(project_id)
+            if not exists:
                 return False, {"error": f"Project with ID {project_id} not found"}
 
-            # Get task count for reporting
-            tasks_response = (
-                self.supabase_client.table("archon_tasks")
-                .select("id")
-                .eq("project_id", project_id)
-                .execute()
-            )
-            tasks_count = len(tasks_response.data) if tasks_response.data else 0
+            # Get task count for reporting (cross-table query)
+            try:
+                tasks_response = (
+                    self._supabase_client.table("archon_tasks")
+                    .select("id")
+                    .eq("project_id", project_id)
+                    .execute()
+                )
+                tasks_count = len(tasks_response.data) if tasks_response.data else 0
+            except Exception:
+                tasks_count = 0
 
             # Delete the project (tasks will be deleted by cascade)
-            response = (
-                self.supabase_client.table("archon_projects")
-                .delete()
-                .eq("id", project_id)
-                .execute()
-            )
+            deleted = await self.project_repository.delete(project_id)
 
-            # For DELETE operations, success is indicated by no error, not by response.data content
-            # response.data will be empty list [] even on successful deletion
-            return True, {
-                "project_id": project_id,
-                "deleted_tasks": tasks_count,
-                "message": "Project deleted successfully",
-            }
+            if deleted:
+                return True, {
+                    "project_id": project_id,
+                    "deleted_tasks": tasks_count,
+                    "message": "Project deleted successfully",
+                }
+            else:
+                return False, {"error": f"Failed to delete project {project_id}"}
 
         except Exception as e:
             logger.error(f"Error deleting project: {e}")
             return False, {"error": f"Error deleting project: {str(e)}"}
 
-    def get_project_features(self, project_id: str) -> tuple[bool, dict[str, Any]]:
+    async def get_project_features(
+        self, project_id: str
+    ) -> tuple[bool, dict[str, Any]]:
         """
         Get features from a project's features JSONB field.
 
@@ -279,23 +284,16 @@ class ProjectService:
             Tuple of (success, result_dict)
         """
         try:
-            response = (
-                self.supabase_client.table("archon_projects")
-                .select("features")
-                .eq("id", project_id)
-                .single()
-                .execute()
-            )
-
-            if not response.data:
-                return False, {"error": "Project not found"}
-
-            features = response.data.get("features", [])
+            features = await self.project_repository.get_features(project_id)
 
             # Extract feature labels for dropdown options
             feature_options = []
             for feature in features:
-                if isinstance(feature, dict) and "data" in feature and "label" in feature["data"]:
+                if (
+                    isinstance(feature, dict)
+                    and "data" in feature
+                    and "label" in feature["data"]
+                ):
                     feature_options.append({
                         "id": feature.get("id", ""),
                         "label": feature["data"]["label"],
@@ -305,16 +303,14 @@ class ProjectService:
 
             return True, {"features": feature_options, "count": len(feature_options)}
 
+        except RuntimeError as e:
+            # Project not found
+            return False, {"error": str(e)}
         except Exception as e:
-            # Check if it's a "no rows found" error from PostgREST
-            error_message = str(e)
-            if "The result contains 0 rows" in error_message or "PGRST116" in error_message:
-                return False, {"error": "Project not found"}
-
             logger.error(f"Error getting project features: {e}")
             return False, {"error": f"Error getting project features: {str(e)}"}
 
-    def update_project(
+    async def update_project(
         self, project_id: str, update_fields: dict[str, Any]
     ) -> tuple[bool, dict[str, Any]]:
         """
@@ -324,62 +320,38 @@ class ProjectService:
             Tuple of (success, result_dict)
         """
         try:
-            # Build update data
-            update_data = {"updated_at": datetime.now().isoformat()}
-
-            # Add allowed fields
-            allowed_fields = [
-                "title",
-                "description",
-                "github_repo",
-                "docs",
-                "features",
-                "data",
-                "technical_sources",
-                "business_sources",
-                "pinned",
-            ]
-
-            for field in allowed_fields:
-                if field in update_fields:
-                    update_data[field] = update_fields[field]
-
             # Handle pinning logic - only one project can be pinned at a time
             if update_fields.get("pinned") is True:
-                # Unpin any other pinned projects first
-                unpin_response = (
-                    self.supabase_client.table("archon_projects")
-                    .update({"pinned": False})
-                    .neq("id", project_id)
-                    .eq("pinned", True)
-                    .execute()
-                )
-                logger.debug(f"Unpinned {len(unpin_response.data or [])} other projects before pinning {project_id}")
+                await self.project_repository.set_pinned(project_id, True)
+                # Remove pinned from update_fields since set_pinned handles it
+                update_fields = {k: v for k, v in update_fields.items() if k != "pinned"}
 
-            # Update the target project
-            response = (
-                self.supabase_client.table("archon_projects")
-                .update(update_data)
-                .eq("id", project_id)
-                .execute()
-            )
-
-            if response.data and len(response.data) > 0:
-                project = response.data[0]
-                return True, {"project": project, "message": "Project updated successfully"}
+            # If there are other fields to update
+            if update_fields:
+                project = await self.project_repository.update(project_id, update_fields)
             else:
-                # If update didn't return data, fetch the project to ensure it exists and get current state
-                get_response = (
-                    self.supabase_client.table("archon_projects")
-                    .select("*")
-                    .eq("id", project_id)
-                    .execute()
-                )
-                if get_response.data and len(get_response.data) > 0:
-                    project = get_response.data[0]
-                    return True, {"project": project, "message": "Project updated successfully"}
-                else:
-                    return False, {"error": f"Project with ID {project_id} not found"}
+                # Only pinned was updated, fetch current state
+                project = await self.project_repository.get_by_id(project_id)
+
+            if project:
+                project_dict = {
+                    "id": project.id,
+                    "title": project.title,
+                    "description": project.description,
+                    "github_repo": project.github_repo,
+                    "docs": project.docs,
+                    "features": project.features,
+                    "data": project.data,
+                    "pinned": project.pinned,
+                    "created_at": project.created_at,
+                    "updated_at": project.updated_at,
+                }
+                return True, {
+                    "project": project_dict,
+                    "message": "Project updated successfully",
+                }
+            else:
+                return False, {"error": f"Project with ID {project_id} not found"}
 
         except Exception as e:
             logger.error(f"Error updating project: {e}")
