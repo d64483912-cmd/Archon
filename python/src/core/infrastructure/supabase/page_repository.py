@@ -54,8 +54,9 @@ class SupabasePageRepository(IPageRepository):
     CHUNKS_TABLE = "archon_crawled_pages"
     PAGES_TABLE = "archon_page_metadata"
 
-    # RPC function for vector search
+    # RPC functions for search
     SEARCH_RPC = "match_archon_crawled_pages"
+    HYBRID_SEARCH_RPC = "hybrid_search_archon_crawled_pages"
 
     # Similarity threshold
     SIMILARITY_THRESHOLD = 0.05
@@ -127,6 +128,61 @@ class SupabasePageRepository(IPageRepository):
             logger.error(
                 "Vector search failed: %s (match_count=%d, source_filter=%s)",
                 e,
+                match_count,
+                source_filter,
+                exc_info=True,
+            )
+            return []
+
+    async def hybrid_search(
+        self,
+        embedding: list[float],
+        query_text: str,
+        match_count: int = 10,
+        source_filter: str | None = None,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[SearchResult]:
+        """
+        Perform hybrid search combining vector and full-text search.
+
+        Calls hybrid_search_archon_crawled_pages RPC function.
+        """
+        try:
+            # Build RPC parameters
+            rpc_params: dict[str, Any] = {
+                "query_embedding": embedding,
+                "query_text": query_text,
+                "match_count": match_count,
+            }
+
+            # Add source filter
+            if source_filter:
+                rpc_params["source_filter"] = source_filter
+
+            rpc_params["filter"] = metadata_filter or {}
+
+            # Execute search
+            response = self._client.rpc(self.HYBRID_SEARCH_RPC, rpc_params).execute()
+
+            # Convert to SearchResult objects
+            results = []
+            if response.data:
+                for row in response.data:
+                    similarity = float(row.get("similarity", 0.0))
+
+                    # Filter by threshold
+                    if similarity < self.SIMILARITY_THRESHOLD:
+                        continue
+
+                    results.append(SearchResult.from_rpc_result(row))
+
+            return results
+
+        except Exception as e:
+            logger.error(
+                "Hybrid search failed: %s (query=%s, match_count=%d, source_filter=%s)",
+                e,
+                query_text[:50] if query_text else "",
                 match_count,
                 source_filter,
                 exc_info=True,

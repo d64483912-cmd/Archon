@@ -43,6 +43,7 @@ class SearchResult(BaseModel):
     # Search scores
     similarity: float = Field(default=0.0, description="Vector similarity score (0-1)")
     rerank_score: float | None = Field(default=None, description="Reranking score")
+    match_type: str | None = Field(default=None, description="Match type for hybrid search (vector/text/both)")
 
     # References
     page_id: str | None = Field(default=None, description="Link to full page")
@@ -70,6 +71,7 @@ class SearchResult(BaseModel):
             chunk_number=result.get("chunk_number", 0),
             metadata=result.get("metadata", {}),
             similarity=float(result.get("similarity", 0.0)),
+            match_type=result.get("match_type"),
             page_id=result.get("page_id"),
             source_id=result.get("source_id"),
         )

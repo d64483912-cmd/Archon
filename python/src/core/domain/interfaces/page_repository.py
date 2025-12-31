@@ -51,6 +51,30 @@ class IPageRepository(ABC):
         pass
 
     @abstractmethod
+    async def hybrid_search(
+        self,
+        embedding: list[float],
+        query_text: str,
+        match_count: int = 10,
+        source_filter: str | None = None,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[SearchResult]:
+        """
+        Perform hybrid search combining vector and full-text search.
+
+        Args:
+            embedding: Query embedding vector
+            query_text: Text query for keyword matching
+            match_count: Maximum results to return
+            source_filter: Optional source_id to filter by
+            metadata_filter: Optional metadata filters
+
+        Returns:
+            List of SearchResult ordered by combined score, with match_type set
+        """
+        pass
+
+    @abstractmethod
     async def insert_chunk(self, chunk: CrawledPage) -> str:
         """
         Insert a single chunk.

@@ -189,8 +189,70 @@ class PostgresPageRepository(IPageRepository):
             )
             return []
 
+    async def hybrid_search(
+        self,
+        embedding: list[float],
+        query_text: str,
+        match_count: int = 10,
+        source_filter: str | None = None,
+        metadata_filter: dict[str, Any] | None = None,
+    ) -> list[SearchResult]:
+        """
+        Perform hybrid search combining vector and full-text search.
+
+        Calls hybrid_search_archon_crawled_pages RPC function.
+        """
+        try:
+            pool = await self._ensure_pool()
+            dimension = len(embedding)
+
+            # Call hybrid search RPC function
+            query = """
+                SELECT * FROM hybrid_search_archon_crawled_pages(
+                    $1::vector, $2, $3, $4::jsonb, $5
+                )
+            """
+
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    query,
+                    embedding,  # query_embedding
+                    query_text,  # query_text
+                    match_count,  # match_count
+                    metadata_filter or {},  # filter
+                    source_filter,  # source_filter
+                )
+
+            # Convert to SearchResult objects
+            results = []
+            for row in rows:
+                similarity = float(row["similarity"])
+
+                # Filter by threshold
+                if similarity < self.SIMILARITY_THRESHOLD:
+                    continue
+
+                result = SearchResult.from_postgres_row(dict(row), similarity)
+                # Add match_type from hybrid search result
+                if "match_type" in row:
+                    result = result.model_copy(update={"match_type": row["match_type"]})
+                results.append(result)
+
+            return results
+
+        except Exception as e:
+            logger.error(
+                "Hybrid search failed: %s (query=%s, match_count=%d, source_filter=%s)",
+                e,
+                query_text[:50] if query_text else "",
+                match_count,
+                source_filter,
+                exc_info=True,
+            )
+            return []
+
     async def insert_chunk(self, chunk: CrawledPage) -> str:
-        """Insert a single chunk and return its ID."""
+        """Insert a single chunk and return its ID.""'
         pool = await self._ensure_pool()
         data = chunk.to_insert_dict()
 

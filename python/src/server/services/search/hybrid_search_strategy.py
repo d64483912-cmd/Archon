@@ -15,7 +15,7 @@ from typing import Any
 
 from supabase import Client
 
-from src.core import get_code_example_repository
+from src.core import get_code_example_repository, get_page_repository
 
 from ...config.logfire_config import get_logger, safe_span
 from ..embeddings.embedding_service import create_embedding
@@ -30,10 +30,12 @@ class HybridSearchStrategy:
         self,
         supabase_client: Client = None,
         base_strategy=None,
+        page_repository=None,
         code_example_repository=None,
     ):
-        self.supabase_client = supabase_client  # Kept for document hybrid search
+        self.supabase_client = supabase_client  # Kept for backward compatibility
         self.base_strategy = base_strategy
+        self.page_repository = page_repository or get_page_repository()
         self.code_example_repository = code_example_repository or get_code_example_repository()
 
     async def search_documents_hybrid(
@@ -47,7 +49,7 @@ class HybridSearchStrategy:
         Perform hybrid search on archon_crawled_pages table using the PostgreSQL
         hybrid search function that combines vector and full-text search.
 
-        Note: This still uses Supabase RPC until hybrid_search is added to IPageRepository.
+        Uses IPageRepository.hybrid_search() for database abstraction.
 
         Args:
             query: Original search query text
@@ -61,40 +63,35 @@ class HybridSearchStrategy:
         with safe_span("hybrid_search_documents") as span:
             try:
                 # Prepare filter and source parameters
-                filter_json = filter_metadata or {}
+                filter_json = filter_metadata.copy() if filter_metadata else {}
                 source_filter = filter_json.pop("source", None) if "source" in filter_json else None
 
-                # Call the hybrid search PostgreSQL function
-                # TODO: Add hybrid_search to IPageRepository and use repository instead
-                response = self.supabase_client.rpc(
-                    "hybrid_search_archon_crawled_pages",
-                    {
-                        "query_embedding": query_embedding,
-                        "query_text": query,
-                        "match_count": match_count,
-                        "filter": filter_json,
-                        "source_filter": source_filter,
-                    },
-                ).execute()
+                # Use repository for hybrid search
+                search_results = await self.page_repository.hybrid_search(
+                    embedding=query_embedding,
+                    query_text=query,
+                    match_count=match_count,
+                    source_filter=source_filter,
+                    metadata_filter=filter_json if filter_json else None,
+                )
 
-                if not response.data:
+                if not search_results:
                     logger.debug("No results from hybrid search")
                     return []
 
-                # Format results to match expected structure
+                # Convert SearchResult objects to dict format for backward compatibility
                 results = []
-                for row in response.data:
-                    result = {
-                        "id": row["id"],
-                        "url": row["url"],
-                        "chunk_number": row["chunk_number"],
-                        "content": row["content"],
-                        "metadata": row["metadata"],
-                        "source_id": row["source_id"],
-                        "similarity": row["similarity"],
-                        "match_type": row["match_type"],
-                    }
-                    results.append(result)
+                for result in search_results:
+                    results.append({
+                        "id": result.id,
+                        "url": result.url,
+                        "chunk_number": result.chunk_number,
+                        "content": result.content,
+                        "metadata": result.metadata,
+                        "source_id": result.source_id,
+                        "similarity": result.similarity,
+                        "match_type": result.match_type or "vector",
+                    })
 
                 span.set_attribute("results_count", len(results))
 
