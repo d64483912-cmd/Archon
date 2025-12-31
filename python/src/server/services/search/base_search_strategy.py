@@ -9,6 +9,8 @@ from typing import Any
 
 from supabase import Client
 
+from src.core import get_code_example_repository, get_page_repository
+
 from ...config.logfire_config import get_logger, safe_span
 
 logger = get_logger(__name__)
@@ -20,9 +22,16 @@ SIMILARITY_THRESHOLD = 0.05
 class BaseSearchStrategy:
     """Base strategy implementing fundamental vector similarity search"""
 
-    def __init__(self, supabase_client: Client):
-        """Initialize with database client"""
-        self.supabase_client = supabase_client
+    def __init__(
+        self,
+        supabase_client: Client = None,
+        page_repository=None,
+        code_example_repository=None,
+    ):
+        """Initialize with database client and/or repositories"""
+        self.supabase_client = supabase_client  # Kept for backward compatibility
+        self.page_repository = page_repository or get_page_repository()
+        self.code_example_repository = code_example_repository or get_code_example_repository()
 
     async def vector_search(
         self,
@@ -47,35 +56,63 @@ class BaseSearchStrategy:
         """
         with safe_span("base_vector_search", table=table_rpc, match_count=match_count) as span:
             try:
-                # Build RPC parameters
-                rpc_params = {"query_embedding": query_embedding, "match_count": match_count}
-
-                # Add filter parameters
+                # Extract source filter from metadata
+                source_filter = None
+                metadata_filter = None
                 if filter_metadata:
                     if "source" in filter_metadata:
-                        rpc_params["source_filter"] = filter_metadata["source"]
-                        rpc_params["filter"] = {}
+                        source_filter = filter_metadata["source"]
+                        metadata_filter = {k: v for k, v in filter_metadata.items() if k != "source"}
                     else:
-                        rpc_params["filter"] = filter_metadata
+                        metadata_filter = filter_metadata
+
+                # Use appropriate repository based on table_rpc
+                if table_rpc == "match_archon_code_examples":
+                    results = await self.code_example_repository.search_similar(
+                        embedding=query_embedding,
+                        match_count=match_count,
+                        source_filter=source_filter,
+                        metadata_filter=metadata_filter if metadata_filter else None,
+                    )
+                    # Convert CodeExampleSearchResult to dict format
+                    filtered_results = []
+                    for result in results:
+                        if result.similarity >= SIMILARITY_THRESHOLD:
+                            filtered_results.append({
+                                "id": result.id,
+                                "url": result.url,
+                                "chunk_number": result.chunk_number,
+                                "content": result.content,
+                                "summary": result.summary,
+                                "metadata": result.metadata,
+                                "source_id": result.source_id,
+                                "similarity": result.similarity,
+                            })
                 else:
-                    rpc_params["filter"] = {}
-
-                # Execute search
-                response = self.supabase_client.rpc(table_rpc, rpc_params).execute()
-
-                # Filter by similarity threshold
-                filtered_results = []
-                if response.data:
-                    for result in response.data:
-                        similarity = float(result.get("similarity", 0.0))
-                        if similarity >= SIMILARITY_THRESHOLD:
-                            filtered_results.append(result)
+                    # Default: match_archon_crawled_pages
+                    results = await self.page_repository.search_similar(
+                        embedding=query_embedding,
+                        match_count=match_count,
+                        source_filter=source_filter,
+                        metadata_filter=metadata_filter if metadata_filter else None,
+                    )
+                    # Convert SearchResult to dict format
+                    filtered_results = []
+                    for result in results:
+                        if result.similarity >= SIMILARITY_THRESHOLD:
+                            filtered_results.append({
+                                "id": result.id,
+                                "url": result.url,
+                                "chunk_number": result.chunk_number,
+                                "content": result.content,
+                                "metadata": result.metadata,
+                                "source_id": result.source_id,
+                                "page_id": result.page_id,
+                                "similarity": result.similarity,
+                            })
 
                 span.set_attribute("results_found", len(filtered_results))
-                span.set_attribute(
-                    "results_filtered",
-                    len(response.data) - len(filtered_results) if response.data else 0,
-                )
+                span.set_attribute("results_filtered", len(results) - len(filtered_results))
 
                 return filtered_results
 

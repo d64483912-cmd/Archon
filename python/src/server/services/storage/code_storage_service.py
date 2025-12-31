@@ -17,6 +17,9 @@ from urllib.parse import urlparse
 
 from supabase import Client
 
+from src.core import get_code_example_repository
+from src.core.domain.models import CodeExample
+
 from ...config.logfire_config import search_logger
 from ..credential_service import credential_service
 from ..embeddings.contextual_embedding_service import generate_contextual_embeddings_batch
@@ -1129,7 +1132,7 @@ async def generate_code_summaries_batch(
 
 
 async def add_code_examples_to_supabase(
-    client: Client,
+    client: Client,  # Deprecated - ignored, kept for backward compatibility
     urls: list[str],
     chunk_numbers: list[int],
     code_examples: list[str],
@@ -1140,12 +1143,15 @@ async def add_code_examples_to_supabase(
     progress_callback: Callable | None = None,
     provider: str | None = None,
     embedding_provider: str | None = None,
+    code_example_repository=None,  # New parameter - uses ICodeExampleRepository
 ):
     """
-    Add code examples to the Supabase code_examples table in batches.
+    Add code examples to the database in batches.
+
+    Uses ICodeExampleRepository for database abstraction.
 
     Args:
-        client: Supabase client
+        client: Deprecated - kept for backward compatibility, ignored
         urls: List of URLs
         chunk_numbers: List of chunk numbers
         code_examples: List of code example contents
@@ -1156,17 +1162,20 @@ async def add_code_examples_to_supabase(
         progress_callback: Optional async callback for progress updates
         provider: Optional LLM provider used for summary generation tracking
         embedding_provider: Optional embedding provider override for vector generation
+        code_example_repository: Optional repository for code example operations
     """
     if not urls:
         return
 
+    # Get repository (use injected or default)
+    repo = code_example_repository or get_code_example_repository()
+
     # Delete existing records for these URLs
     unique_urls = list(set(urls))
-    for url in unique_urls:
-        try:
-            client.table("archon_code_examples").delete().eq("url", url).execute()
-        except Exception as e:
-            search_logger.error(f"Error deleting existing code examples for {url}: {e}")
+    try:
+        await repo.delete_by_url(unique_urls)
+    except Exception as e:
+        search_logger.error(f"Error deleting existing code examples: {e}")
 
     # Check if contextual embeddings are enabled (use proper async method like document storage)
     try:
@@ -1303,55 +1312,56 @@ async def add_code_examples_to_supabase(
                 parsed_url = urlparse(urls[idx])
                 source_id = parsed_url.netloc or parsed_url.path
 
-            # Determine the correct embedding column based on dimension
+            # Determine embedding dimension
             embedding_dim = len(embedding) if isinstance(embedding, list) else len(embedding.tolist())
-            embedding_column = None
 
-            if embedding_dim == 768:
-                embedding_column = "embedding_768"
-            elif embedding_dim == 1024:
-                embedding_column = "embedding_1024"
-            elif embedding_dim == 1536:
-                embedding_column = "embedding_1536"
-            elif embedding_dim == 3072:
-                embedding_column = "embedding_3072"
-            else:
-                # Skip unsupported dimensions to avoid corrupting the schema
+            # Skip unsupported dimensions
+            if embedding_dim not in (768, 1024, 1536, 3072):
                 search_logger.error(
                     f"Unsupported embedding dimension {embedding_dim}; skipping record to prevent column mismatch"
                 )
                 continue
 
-            batch_data.append({
-                "url": urls[idx],
-                "chunk_number": chunk_numbers[idx],
-                "content": code_examples[idx],
-                "summary": summaries[idx],
-                "metadata": metadatas[idx],  # Store as JSON object, not string
-                "source_id": source_id,
-                embedding_column: embedding,
-                "llm_chat_model": llm_chat_model,  # Add LLM model tracking
-                "embedding_model": embedding_model_name,  # Add embedding model tracking
-                "embedding_dimension": embedding_dim,  # Add dimension tracking
-            })
+            # Create CodeExample object
+            code_example = CodeExample(
+                url=urls[idx],
+                chunk_number=chunk_numbers[idx],
+                content=code_examples[idx],
+                summary=summaries[idx],
+                metadata=metadatas[idx],
+                source_id=source_id,
+                llm_chat_model=llm_chat_model,
+                embedding_model=embedding_model_name,
+                embedding_dimension=embedding_dim,
+            )
+            # Set embedding in the appropriate dimension field
+            if embedding_dim == 768:
+                code_example.embedding_768 = embedding
+            elif embedding_dim == 1024:
+                code_example.embedding_1024 = embedding
+            elif embedding_dim == 1536:
+                code_example.embedding_1536 = embedding
+            elif embedding_dim == 3072:
+                code_example.embedding_3072 = embedding
+            batch_data.append(code_example)
 
         if not batch_data:
             search_logger.warning("No records to insert for this batch; skipping insert.")
             continue
 
-        # Insert batch into Supabase with retry logic
+        # Insert batch into database with retry logic
         max_retries = 3
         retry_delay = 1.0
 
         for retry in range(max_retries):
             try:
-                client.table("archon_code_examples").insert(batch_data).execute()
+                await repo.insert_batch(batch_data)
                 # Success - break out of retry loop
                 break
             except Exception as e:
                 if retry < max_retries - 1:
                     search_logger.warning(
-                        f"Error inserting batch into Supabase (attempt {retry + 1}/{max_retries}): {e}"
+                        f"Error inserting batch (attempt {retry + 1}/{max_retries}): {e}"
                     )
                     search_logger.info(f"Retrying in {retry_delay} seconds...")
                     await asyncio.sleep(retry_delay)
@@ -1364,11 +1374,11 @@ async def add_code_examples_to_supabase(
                     successful_inserts = 0
                     for record in batch_data:
                         try:
-                            client.table("archon_code_examples").insert(record).execute()
+                            await repo.insert(record)
                             successful_inserts += 1
                         except Exception as individual_error:
                             search_logger.error(
-                                f"Failed to insert individual record for URL {record['url']}: {individual_error}"
+                                f"Failed to insert individual record for URL {record.url}: {individual_error}"
                             )
 
                     if successful_inserts > 0:

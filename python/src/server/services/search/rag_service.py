@@ -15,6 +15,8 @@ Multiple strategies can be enabled simultaneously and work together.
 import os
 from typing import Any
 
+from src.core import get_page_repository
+
 from ...config.logfire_config import get_logger, safe_span
 from ...utils import get_supabase_client
 from ..embeddings.embedding_service import create_embedding
@@ -36,9 +38,18 @@ class RAGService:
     based on configuration settings.
     """
 
-    def __init__(self, supabase_client=None):
+    def __init__(self, supabase_client=None, page_repository=None):
         """Initialize RAG service as a coordinator for search strategies"""
         self.supabase_client = supabase_client or get_supabase_client()
+
+        # Initialize repository for page metadata lookups (backward-compatible)
+        self._page_repository = page_repository
+        try:
+            if self._page_repository is None:
+                self._page_repository = get_page_repository()
+        except Exception as e:
+            logger.debug(f"Page repository not available, using Supabase directly: {e}")
+            self._page_repository = None
 
         # Initialize base strategy (always needed)
         self.base_strategy = BaseSearchStrategy(self.supabase_client)
@@ -208,30 +219,23 @@ class RAGService:
             aggregate_score = avg_similarity * (1 + match_boost)
 
             # Query page by page_id if available, otherwise by URL
-            if data["page_id"]:
-                page_info = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .select("id, url, section_title, word_count")
-                    .eq("id", data["page_id"])
-                    .maybe_single()
-                    .execute()
-                )
-            else:
-                # Regular pages - exact URL match
-                page_info = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .select("id, url, section_title, word_count")
-                    .eq("url", data["url"])
-                    .maybe_single()
-                    .execute()
-                )
+            # Use repository pattern
+            page_metadata = None
+            try:
+                if data["page_id"]:
+                    page_metadata = await self._page_repository.get_page_by_id(data["page_id"])
+                else:
+                    page_metadata = await self._page_repository.get_page_by_url(data["url"])
+            except Exception as e:
+                logger.debug(f"Repository lookup failed for {group_key}: {e}")
+                page_metadata = None
 
-            if page_info and page_info.data is not None:
+            if page_metadata is not None:
                 page_results.append({
-                    "page_id": page_info.data["id"],
-                    "url": page_info.data["url"],
-                    "section_title": page_info.data.get("section_title"),
-                    "word_count": page_info.data.get("word_count", 0),
+                    "page_id": str(page_metadata.id) if page_metadata.id else None,
+                    "url": page_metadata.url,
+                    "section_title": page_metadata.section_title,
+                    "word_count": page_metadata.word_count or 0,
                     "chunk_matches": data["chunk_matches"],
                     "aggregate_similarity": aggregate_score,
                     "average_similarity": avg_similarity,

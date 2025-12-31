@@ -10,8 +10,9 @@ This module handles page retrieval operations for RAG:
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from src.core import get_page_repository
+
 from ..config.logfire_config import get_logger, safe_logfire_error
-from ..utils import get_supabase_client
 
 # Get logger for this module
 logger = get_logger(__name__)
@@ -105,25 +106,21 @@ async def list_pages(
         PageListResponse with list of pages and metadata
     """
     try:
-        client = get_supabase_client()
+        page_repo = get_page_repository()
 
-        # Build query - select only summary fields (no full_content)
-        query = client.table("archon_page_metadata").select(
-            "id, url, section_title, section_order, word_count, char_count, chunk_count"
-        ).eq("source_id", source_id)
+        # Query pages by source using repository
+        pages_data = await page_repo.list_pages_by_source(source_id, section_filter=section)
 
-        # Add section filter if provided
-        if section:
-            query = query.eq("section_title", section)
-
-        # Order by section_order and created_at
-        query = query.order("section_order").order("created_at")
-
-        # Execute query
-        result = query.execute()
-
-        # Use PageSummary (no content handling needed)
-        pages = [PageSummary(**page) for page in result.data]
+        # Convert PageMetadata to PageSummary (no content handling needed)
+        pages = [PageSummary(
+            id=str(p.id) if p.id else "",
+            url=p.url,
+            section_title=p.section_title,
+            section_order=p.section_order or 0,
+            word_count=p.word_count or 0,
+            char_count=p.char_count or 0,
+            chunk_count=p.chunk_count or 0,
+        ) for p in pages_data]
 
         return PageListResponse(pages=pages, total=len(pages), source_id=source_id)
 
@@ -147,16 +144,30 @@ async def get_page_by_url(url: str = Query(..., description="The URL of the page
         PageResponse with complete page data
     """
     try:
-        client = get_supabase_client()
+        page_repo = get_page_repository()
 
-        # Query by URL
-        result = client.table("archon_page_metadata").select("*").eq("url", url).single().execute()
+        # Query by URL using repository
+        page = await page_repo.get_page_by_url(url)
 
-        if not result.data:
+        if not page:
             raise HTTPException(status_code=404, detail=f"Page not found for URL: {url}")
 
+        # Convert PageMetadata to dict for _handle_large_page_content
+        page_data = {
+            "id": str(page.id) if page.id else "",
+            "source_id": page.source_id,
+            "url": page.url,
+            "full_content": page.full_content or "",
+            "section_title": page.section_title,
+            "section_order": page.section_order or 0,
+            "word_count": page.word_count or 0,
+            "char_count": page.char_count or 0,
+            "chunk_count": page.chunk_count or 0,
+            "metadata": page.metadata or {},
+        }
+
         # Handle large pages
-        page_data = _handle_large_page_content(result.data.copy())
+        page_data = _handle_large_page_content(page_data)
         return PageResponse(**page_data)
 
     except HTTPException:
@@ -179,16 +190,30 @@ async def get_page_by_id(page_id: str):
         PageResponse with complete page data
     """
     try:
-        client = get_supabase_client()
+        page_repo = get_page_repository()
 
-        # Query by ID
-        result = client.table("archon_page_metadata").select("*").eq("id", page_id).single().execute()
+        # Query by ID using repository
+        page = await page_repo.get_page_by_id(page_id)
 
-        if not result.data:
+        if not page:
             raise HTTPException(status_code=404, detail=f"Page not found: {page_id}")
 
+        # Convert PageMetadata to dict for _handle_large_page_content
+        page_data = {
+            "id": str(page.id) if page.id else "",
+            "source_id": page.source_id,
+            "url": page.url,
+            "full_content": page.full_content or "",
+            "section_title": page.section_title,
+            "section_order": page.section_order or 0,
+            "word_count": page.word_count or 0,
+            "char_count": page.char_count or 0,
+            "chunk_count": page.chunk_count or 0,
+            "metadata": page.metadata or {},
+        }
+
         # Handle large pages
-        page_data = _handle_large_page_content(result.data.copy())
+        page_data = _handle_large_page_content(page_data)
         return PageResponse(**page_data)
 
     except HTTPException:

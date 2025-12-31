@@ -20,6 +20,10 @@ import os
 from typing import Optional
 
 from ..services.client_manager import get_supabase_client
+
+# Repository pattern from core module for database abstraction
+from ...core import get_page_repository
+
 from ..services.embeddings import (
     create_embedding,
     create_embeddings_batch,
@@ -84,6 +88,8 @@ __all__ = [
     "RateLimitConfig",
     # Client functions
     "get_supabase_client",
+    # Repository pattern
+    "get_page_repository",
     # Embedding functions
     "create_embedding",
     "create_embeddings_batch",

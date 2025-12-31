@@ -7,7 +7,8 @@ Pages are stored BEFORE chunking to maintain full context for agent retrieval.
 
 from typing import Any
 
-from postgrest.exceptions import APIError
+from src.core import get_page_repository
+from src.core.domain.models import PageMetadata
 
 from ...config.logfire_config import get_logger, safe_logfire_error, safe_logfire_info
 from .helpers.llms_full_parser import parse_llms_full_sections
@@ -23,14 +24,15 @@ class PageStorageOperations:
     This enables agents to retrieve complete documentation pages instead of just chunks.
     """
 
-    def __init__(self, supabase_client):
+    def __init__(self, supabase_client=None, page_repository=None):
         """
         Initialize page storage operations.
 
         Args:
-            supabase_client: The Supabase client for database operations
+            supabase_client: Deprecated - kept for backward compatibility, ignored
+            page_repository: Optional IPageRepository for database operations
         """
-        self.supabase_client = supabase_client
+        self.page_repository = page_repository or get_page_repository()
 
     async def store_pages(
         self,
@@ -70,23 +72,24 @@ class PageStorageOperations:
             word_count = len(markdown.split())
             char_count = len(markdown)
 
-            page_record = {
-                "source_id": source_id,
-                "url": url,
-                "full_content": markdown,
-                "section_title": None,  # Regular page, not a section
-                "section_order": 0,
-                "word_count": word_count,
-                "char_count": char_count,
-                "chunk_count": 0,  # Will be updated after chunking
-                "metadata": {
+            # Create PageMetadata object
+            page_obj = PageMetadata(
+                source_id=source_id,
+                url=url,
+                full_content=markdown,
+                section_title=None,  # Regular page, not a section
+                section_order=0,
+                word_count=word_count,
+                char_count=char_count,
+                chunk_count=0,  # Will be updated after chunking
+                metadata={
                     "knowledge_type": request.get("knowledge_type", "documentation"),
                     "crawl_type": crawl_type,
                     "page_type": "documentation",
                     "tags": request.get("tags", []),
                 },
-            }
-            pages_to_insert.append(page_record)
+            )
+            pages_to_insert.append(page_obj)
 
         # Batch upsert pages
         if pages_to_insert:
@@ -94,33 +97,19 @@ class PageStorageOperations:
                 safe_logfire_info(
                     f"Upserting {len(pages_to_insert)} pages into archon_page_metadata table"
                 )
-                result = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .upsert(pages_to_insert, on_conflict="url")
-                    .execute()
-                )
-
-                # Build url → page_id mapping
-                for page in result.data:
-                    url_to_page_id[page["url"]] = page["id"]
+                # Use repository to upsert pages
+                url_to_page_id = await self.page_repository.upsert_pages_batch(pages_to_insert)
 
                 safe_logfire_info(
                     f"Successfully stored {len(url_to_page_id)}/{len(pages_to_insert)} pages in archon_page_metadata"
                 )
 
-            except APIError as e:
+            except Exception as e:
                 safe_logfire_error(
-                    f"Database error upserting pages | source_id={source_id} | attempted={len(pages_to_insert)} | error={str(e)}"
+                    f"Error upserting pages | source_id={source_id} | attempted={len(pages_to_insert)} | error={str(e)}"
                 )
                 logger.error(f"Failed to upsert pages for source {source_id}: {e}", exc_info=True)
                 # Don't raise - allow chunking to continue even if page storage fails
-
-            except Exception as e:
-                safe_logfire_error(
-                    f"Unexpected error upserting pages | source_id={source_id} | attempted={len(pages_to_insert)} | error={str(e)}"
-                )
-                logger.error(f"Unexpected error upserting pages for source {source_id}: {e}", exc_info=True)
-                # Don't raise - allow chunking to continue
 
         return url_to_page_id
 
@@ -160,20 +149,20 @@ class PageStorageOperations:
             f"Parsed {len(sections)} sections from llms-full.txt file: {base_url}"
         )
 
-        # Prepare page records for each section
-        pages_to_insert: list[dict[str, Any]] = []
+        # Prepare PageMetadata objects for each section
+        pages_to_insert: list[PageMetadata] = []
 
         for section in sections:
-            page_record = {
-                "source_id": source_id,
-                "url": section.url,
-                "full_content": section.content,
-                "section_title": section.section_title,
-                "section_order": section.section_order,
-                "word_count": section.word_count,
-                "char_count": len(section.content),
-                "chunk_count": 0,  # Will be updated after chunking
-                "metadata": {
+            page_obj = PageMetadata(
+                source_id=source_id,
+                url=section.url,
+                full_content=section.content,
+                section_title=section.section_title,
+                section_order=section.section_order,
+                word_count=section.word_count,
+                char_count=len(section.content),
+                chunk_count=0,  # Will be updated after chunking
+                metadata={
                     "knowledge_type": request.get("knowledge_type", "documentation"),
                     "crawl_type": crawl_type,
                     "page_type": "llms_full_section",
@@ -184,8 +173,8 @@ class PageStorageOperations:
                         "base_url": base_url,
                     },
                 },
-            }
-            pages_to_insert.append(page_record)
+            )
+            pages_to_insert.append(page_obj)
 
         # Batch upsert pages
         if pages_to_insert:
@@ -193,32 +182,18 @@ class PageStorageOperations:
                 safe_logfire_info(
                     f"Upserting {len(pages_to_insert)} section pages into archon_page_metadata"
                 )
-                result = (
-                    self.supabase_client.table("archon_page_metadata")
-                    .upsert(pages_to_insert, on_conflict="url")
-                    .execute()
-                )
-
-                # Build url → page_id mapping
-                for page in result.data:
-                    url_to_page_id[page["url"]] = page["id"]
+                # Use repository to upsert pages
+                url_to_page_id = await self.page_repository.upsert_pages_batch(pages_to_insert)
 
                 safe_logfire_info(
                     f"Successfully stored {len(url_to_page_id)}/{len(pages_to_insert)} section pages"
                 )
 
-            except APIError as e:
-                safe_logfire_error(
-                    f"Database error upserting sections | base_url={base_url} | attempted={len(pages_to_insert)} | error={str(e)}"
-                )
-                logger.error(f"Failed to upsert sections for {base_url}: {e}", exc_info=True)
-                # Don't raise - allow process to continue
-
             except Exception as e:
                 safe_logfire_error(
-                    f"Unexpected error upserting sections | base_url={base_url} | attempted={len(pages_to_insert)} | error={str(e)}"
+                    f"Error upserting sections | base_url={base_url} | attempted={len(pages_to_insert)} | error={str(e)}"
                 )
-                logger.error(f"Unexpected error upserting sections for {base_url}: {e}", exc_info=True)
+                logger.error(f"Failed to upsert sections for {base_url}: {e}", exc_info=True)
                 # Don't raise - allow process to continue
 
         return url_to_page_id
@@ -232,17 +207,10 @@ class PageStorageOperations:
             chunk_count: Number of chunks created from this page
         """
         try:
-            self.supabase_client.table("archon_page_metadata").update(
-                {"chunk_count": chunk_count}
-            ).eq("id", page_id).execute()
-
+            await self.page_repository.update_chunk_count(page_id, chunk_count)
             safe_logfire_info(f"Updated chunk_count={chunk_count} for page_id={page_id}")
 
-        except APIError as e:
-            logger.warning(
-                f"Database error updating chunk_count for page {page_id}: {e}", exc_info=True
-            )
         except Exception as e:
             logger.warning(
-                f"Unexpected error updating chunk_count for page {page_id}: {e}", exc_info=True
+                f"Error updating chunk_count for page {page_id}: {e}", exc_info=True
             )

@@ -2,9 +2,19 @@
 Knowledge Item Service
 
 Handles all knowledge item CRUD operations and data transformations.
+Uses repository pattern for database abstraction.
 """
 
 from typing import Any
+
+from src.core import (
+    ICodeExampleRepository,
+    IPageRepository,
+    ISourceRepository,
+    get_code_example_repository,
+    get_page_repository,
+    get_source_repository,
+)
 
 from ...config.logfire_config import safe_logfire_error, safe_logfire_info
 
@@ -12,16 +22,29 @@ from ...config.logfire_config import safe_logfire_error, safe_logfire_info
 class KnowledgeItemService:
     """
     Service for managing knowledge items including listing, filtering, updating, and deletion.
+    Uses abstracted repositories for database operations.
     """
 
-    def __init__(self, supabase_client):
+    def __init__(
+        self,
+        supabase_client=None,  # Kept for backward compatibility during migration
+        source_repository: ISourceRepository | None = None,
+        page_repository: IPageRepository | None = None,
+        code_example_repository: ICodeExampleRepository | None = None,
+    ):
         """
         Initialize the knowledge item service.
 
         Args:
-            supabase_client: The Supabase client for database operations
+            supabase_client: Legacy Supabase client (deprecated, kept for compatibility)
+            source_repository: Repository for source operations
+            page_repository: Repository for page/chunk operations
+            code_example_repository: Repository for code example operations
         """
-        self.supabase = supabase_client
+        # Use injected repositories or get from container
+        self._source_repo = source_repository or get_source_repository()
+        self._page_repo = page_repository or get_page_repository()
+        self._code_example_repo = code_example_repository or get_code_example_repository()
 
     async def list_items(
         self,
@@ -43,143 +66,95 @@ class KnowledgeItemService:
             Dict containing items, pagination info, and total count
         """
         try:
-            # Build the query with filters at database level for better performance
-            query = self.supabase.from_("archon_sources").select("*")
-
-            # Apply knowledge type filter at database level if provided
-            if knowledge_type:
-                query = query.contains("metadata", {"knowledge_type": knowledge_type})
-
-            # Apply search filter at database level if provided
-            if search:
-                search_pattern = f"%{search}%"
-                query = query.or_(
-                    f"title.ilike.{search_pattern},summary.ilike.{search_pattern},source_id.ilike.{search_pattern}"
-                )
-
-            # Get total count before pagination
-            # Clone the query for counting
-            count_query = self.supabase.from_("archon_sources").select(
-                "*", count="exact", head=True
+            # Get filtered sources using repository
+            sources = await self._source_repo.search_sources(
+                query=search,
+                knowledge_type=knowledge_type,
             )
 
-            # Apply same filters to count query
-            if knowledge_type:
-                count_query = count_query.contains("metadata", {"knowledge_type": knowledge_type})
+            total = len(sources)
 
-            if search:
-                search_pattern = f"%{search}%"
-                count_query = count_query.or_(
-                    f"title.ilike.{search_pattern},summary.ilike.{search_pattern},source_id.ilike.{search_pattern}"
-                )
-
-            count_result = count_query.execute()
-            total = count_result.count if hasattr(count_result, "count") else 0
-
-            # Apply pagination at database level
+            # Apply pagination in memory
             start_idx = (page - 1) * per_page
-            query = query.range(start_idx, start_idx + per_page - 1)
-
-            # Execute query
-            result = query.execute()
-            sources = result.data if result.data else []
+            end_idx = start_idx + per_page
+            paginated_sources = sources[start_idx:end_idx]
 
             # Get source IDs for batch queries
-            source_ids = [source["source_id"] for source in sources]
+            source_ids = [source.source_id for source in paginated_sources]
 
-            # Debug log source IDs
             safe_logfire_info(f"Source IDs for batch query: {source_ids}")
 
-            # Batch fetch related data to avoid N+1 queries
-            first_urls = {}
-            code_example_counts = {}
-            chunk_counts = {}
+            # Batch fetch related data
+            first_urls: dict[str, str] = {}
+            code_example_counts: dict[str, int] = {}
+            chunk_counts: dict[str, int] = {}
 
             if source_ids:
-                # Batch fetch first URLs
-                urls_result = (
-                    self.supabase.from_("archon_crawled_pages")
-                    .select("source_id, url")
-                    .in_("source_id", source_ids)
-                    .execute()
-                )
-
-                # Group URLs by source_id (take first one for each)
-                for item in urls_result.data or []:
-                    if item["source_id"] not in first_urls:
-                        first_urls[item["source_id"]] = item["url"]
-
-                # Get code example counts per source - NO CONTENT, just counts!
-                # Fetch counts individually for each source
+                # Batch fetch first URLs using page repository
                 for source_id in source_ids:
-                    count_result = (
-                        self.supabase.from_("archon_code_examples")
-                        .select("id", count="exact", head=True)
-                        .eq("source_id", source_id)
-                        .execute()
-                    )
-                    code_example_counts[source_id] = (
-                        count_result.count if hasattr(count_result, "count") else 0
-                    )
+                    pages = await self._page_repo.list_pages_by_source(source_id)
+                    if pages:
+                        first_urls[source_id] = pages[0].url
 
-                # Ensure all sources have a count (default to 0)
+                # Get code example counts per source
                 for source_id in source_ids:
-                    if source_id not in code_example_counts:
-                        code_example_counts[source_id] = 0
-                    chunk_counts[source_id] = 0  # Default to 0 to avoid timeout
+                    count = await self._code_example_repo.count(source_id)
+                    code_example_counts[source_id] = count
+
+                # Get chunk counts using page repository
+                for source_id in source_ids:
+                    chunk_count = await self._page_repo.count_chunks(source_id)
+                    chunk_counts[source_id] = chunk_count
 
                 safe_logfire_info(f"Code example counts: {code_example_counts}")
 
             # Transform sources to items with batched data
             items = []
-            for source in sources:
-                source_id = source["source_id"]
-                source_metadata = source.get("metadata", {})
+            for source in paginated_sources:
+                source_id = source.source_id
+                source_metadata = source.metadata or {}
 
-                # Use the original source_url from the source record (the URL the user entered)
-                # Fall back to first crawled page URL, then to source:// format as last resort
-                source_url = source.get("source_url")
+                # Use the original source_url from the source record
+                source_url = source.source_url
                 if source_url:
                     display_url = source_url
                 else:
                     display_url = first_urls.get(source_id, f"source://{source_id}")
-                
+
                 code_examples_count = code_example_counts.get(source_id, 0)
                 chunks_count = chunk_counts.get(source_id, 0)
 
-                # Determine source type - use display_url for type detection
+                # Determine source type
                 source_type = self._determine_source_type(source_metadata, display_url)
 
                 item = {
                     "id": source_id,
-                    "title": source.get("title", source.get("summary", "Untitled")),
+                    "title": source.title or source.summary or "Untitled",
                     "url": display_url,
                     "source_id": source_id,
-                    "source_type": source_type,  # Add top-level source_type field
+                    "source_type": source_type,
                     "code_examples": [{"count": code_examples_count}]
                     if code_examples_count > 0
-                    else [],  # Minimal array just for count display
+                    else [],
                     "metadata": {
                         "knowledge_type": source_metadata.get("knowledge_type", "technical"),
                         "tags": source_metadata.get("tags", []),
                         "source_type": source_type,
                         "status": "active",
-                        "description": source_metadata.get(
-                            "description", source.get("summary", "")
-                        ),
+                        "description": source_metadata.get("description", source.summary or ""),
                         "chunks_count": chunks_count,
-                        "word_count": source.get("total_word_count", 0),
-                        "estimated_pages": round(source.get("total_word_count", 0) / 250, 1),
-                        "pages_tooltip": f"{round(source.get('total_word_count', 0) / 250, 1)} pages (≈ {source.get('total_word_count', 0):,} words)",
-                        "last_scraped": source.get("updated_at"),
+                        "word_count": source.total_word_count,
+                        "estimated_pages": round(source.total_word_count / 250, 1),
+                        "pages_tooltip": f"{round(source.total_word_count / 250, 1)} pages ({source.total_word_count:,} words)",
+                        "last_scraped": source.updated_at.isoformat() if source.updated_at else None,
                         "file_name": source_metadata.get("file_name"),
                         "file_type": source_metadata.get("file_type"),
-                        "update_frequency": source_metadata.get("update_frequency", 7),
+                        "update_frequency": source.update_frequency,
                         "code_examples_count": code_examples_count,
                         **source_metadata,
                     },
-                    "created_at": source.get("created_at"),
-                    "updated_at": source.get("updated_at"),
+                    "created_at": source.created_at.isoformat() if source.created_at else None,
+                    "updated_at": source.updated_at.isoformat() if source.updated_at else None,
                 }
                 items.append(item)
 
@@ -213,19 +188,13 @@ class KnowledgeItemService:
             safe_logfire_info(f"Getting knowledge item | source_id={source_id}")
 
             # Get the source record
-            result = (
-                self.supabase.from_("archon_sources")
-                .select("*")
-                .eq("source_id", source_id)
-                .single()
-                .execute()
-            )
+            source = await self._source_repo.get_source_by_id(source_id)
 
-            if not result.data:
+            if not source:
                 return None
 
             # Transform the source to item format
-            item = await self._transform_source_to_item(result.data)
+            item = await self._transform_source_to_item(source)
             return item
 
         except Exception as e:
@@ -253,7 +222,7 @@ class KnowledgeItemService:
             )
 
             # Prepare update data
-            update_data = {}
+            update_data: dict[str, Any] = {}
 
             # Handle title updates
             if "title" in updates:
@@ -271,29 +240,19 @@ class KnowledgeItemService:
             metadata_updates = {k: v for k, v in updates.items() if k in metadata_fields}
 
             if metadata_updates:
-                # Get current metadata
-                current_response = (
-                    self.supabase.table("archon_sources")
-                    .select("metadata")
-                    .eq("source_id", source_id)
-                    .execute()
-                )
-                if current_response.data:
-                    current_metadata = current_response.data[0].get("metadata", {})
+                # Get current source to merge metadata
+                current_source = await self._source_repo.get_source_by_id(source_id)
+                if current_source:
+                    current_metadata = current_source.metadata or {}
                     current_metadata.update(metadata_updates)
                     update_data["metadata"] = current_metadata
                 else:
                     update_data["metadata"] = metadata_updates
 
             # Perform the update
-            result = (
-                self.supabase.table("archon_sources")
-                .update(update_data)
-                .eq("source_id", source_id)
-                .execute()
-            )
+            result = await self._source_repo.update_source(source_id, update_data)
 
-            if result.data:
+            if result:
                 safe_logfire_info(f"Knowledge item updated successfully | source_id={source_id}")
                 return True, {
                     "success": True,
@@ -318,25 +277,24 @@ class KnowledgeItemService:
             Dict containing sources list and count
         """
         try:
-            # Query the sources table
-            result = self.supabase.from_("archon_sources").select("*").order("source_id").execute()
+            # Get all sources using repository
+            sources = await self._source_repo.get_all_sources()
 
             # Format the sources
-            sources = []
-            if result.data:
-                for source in result.data:
-                    sources.append({
-                        "source_id": source.get("source_id"),
-                        "title": source.get("title", source.get("summary", "Untitled")),
-                        "summary": source.get("summary"),
-                        "metadata": source.get("metadata", {}),
-                        "total_words": source.get("total_words", source.get("total_word_count", 0)),
-                        "update_frequency": source.get("update_frequency", 7),
-                        "created_at": source.get("created_at"),
-                        "updated_at": source.get("updated_at", source.get("created_at")),
-                    })
+            formatted_sources = []
+            for source in sources:
+                formatted_sources.append({
+                    "source_id": source.source_id,
+                    "title": source.title or source.summary or "Untitled",
+                    "summary": source.summary,
+                    "metadata": source.metadata or {},
+                    "total_words": source.total_word_count,
+                    "update_frequency": source.update_frequency,
+                    "created_at": source.created_at.isoformat() if source.created_at else None,
+                    "updated_at": source.updated_at.isoformat() if source.updated_at else None,
+                })
 
-            return {"success": True, "sources": sources, "count": len(sources)}
+            return {"success": True, "sources": formatted_sources, "count": len(formatted_sources)}
 
         except Exception as e:
             safe_logfire_error(f"Failed to get available sources | error={str(e)}")
@@ -347,18 +305,18 @@ class KnowledgeItemService:
         result = await self.get_available_sources()
         return result.get("sources", [])
 
-    async def _transform_source_to_item(self, source: dict[str, Any]) -> dict[str, Any]:
+    async def _transform_source_to_item(self, source) -> dict[str, Any]:
         """
         Transform a source record into a knowledge item with enriched data.
 
         Args:
-            source: The source record from database
+            source: The Source domain model
 
         Returns:
             Transformed knowledge item
         """
-        source_metadata = source.get("metadata", {})
-        source_id = source["source_id"]
+        source_metadata = source.metadata or {}
+        source_id = source.source_id
 
         # Get first page URL
         first_page_url = await self._get_first_page_url(source_id)
@@ -369,50 +327,42 @@ class KnowledgeItemService:
         # Get code examples
         code_examples = await self._get_code_examples(source_id)
 
+        # Get chunks count
+        chunks_count = await self._get_chunks_count(source_id)
+
         return {
             "id": source_id,
-            "title": source.get("title", source.get("summary", "Untitled")),
+            "title": source.title or source.summary or "Untitled",
             "url": first_page_url,
             "source_id": source_id,
             "code_examples": code_examples,
             "metadata": {
-                # Spread source_metadata first, then override with computed values
                 **source_metadata,
                 "knowledge_type": source_metadata.get("knowledge_type", "technical"),
                 "tags": source_metadata.get("tags", []),
-                "source_type": source_type,  # This should be the correctly determined source_type
+                "source_type": source_type,
                 "status": "active",
-                "description": source_metadata.get("description", source.get("summary", "")),
-                "chunks_count": await self._get_chunks_count(source_id),  # Get actual chunk count
-                "word_count": source.get("total_words", 0),
-                "estimated_pages": round(
-                    source.get("total_words", 0) / 250, 1
-                ),  # Average book page = 250 words
-                "pages_tooltip": f"{round(source.get('total_words', 0) / 250, 1)} pages (≈ {source.get('total_words', 0):,} words)",
-                "last_scraped": source.get("updated_at"),
+                "description": source_metadata.get("description", source.summary or ""),
+                "chunks_count": chunks_count,
+                "word_count": source.total_word_count,
+                "estimated_pages": round(source.total_word_count / 250, 1),
+                "pages_tooltip": f"{round(source.total_word_count / 250, 1)} pages ({source.total_word_count:,} words)",
+                "last_scraped": source.updated_at.isoformat() if source.updated_at else None,
                 "file_name": source_metadata.get("file_name"),
                 "file_type": source_metadata.get("file_type"),
-                "update_frequency": source.get("update_frequency", 7),
+                "update_frequency": source.update_frequency,
                 "code_examples_count": len(code_examples),
             },
-            "created_at": source.get("created_at"),
-            "updated_at": source.get("updated_at"),
+            "created_at": source.created_at.isoformat() if source.created_at else None,
+            "updated_at": source.updated_at.isoformat() if source.updated_at else None,
         }
 
     async def _get_first_page_url(self, source_id: str) -> str:
         """Get the first page URL for a source."""
         try:
-            pages_response = (
-                self.supabase.from_("archon_crawled_pages")
-                .select("url")
-                .eq("source_id", source_id)
-                .limit(1)
-                .execute()
-            )
-
-            if pages_response.data:
-                return pages_response.data[0].get("url", f"source://{source_id}")
-
+            pages = await self._page_repo.list_pages_by_source(source_id)
+            if pages:
+                return pages[0].url
         except Exception:
             pass
 
@@ -421,15 +371,16 @@ class KnowledgeItemService:
     async def _get_code_examples(self, source_id: str) -> list[dict[str, Any]]:
         """Get code examples for a source."""
         try:
-            code_examples_response = (
-                self.supabase.from_("archon_code_examples")
-                .select("id, content, summary, metadata")
-                .eq("source_id", source_id)
-                .execute()
-            )
-
-            return code_examples_response.data if code_examples_response.data else []
-
+            examples = await self._code_example_repo.get_by_source(source_id)
+            return [
+                {
+                    "id": example.id,
+                    "content": example.content,
+                    "summary": example.summary,
+                    "metadata": example.metadata,
+                }
+                for example in examples
+            ]
         except Exception:
             return []
 
@@ -462,18 +413,7 @@ class KnowledgeItemService:
     async def _get_chunks_count(self, source_id: str) -> int:
         """Get the actual number of chunks for a source."""
         try:
-            # Count the actual rows in crawled_pages for this source
-            result = (
-                self.supabase.table("archon_crawled_pages")
-                .select("*", count="exact")
-                .eq("source_id", source_id)
-                .execute()
-            )
-
-            # Return the count of pages (chunks)
-            return result.count if result.count else 0
-
+            return await self._page_repo.count_chunks(source_id)
         except Exception as e:
-            # If we can't get chunk count, return 0
             safe_logfire_info(f"Failed to get chunk count for {source_id}: {e}")
             return 0

@@ -1,0 +1,37 @@
+{
+  "timestamp": "2025-12-31T00:56:57.933114",
+  "completion": {
+    "core_scope_percent": 97.5,
+    "full_scope_percent": 84.7,
+    "repository_layer_percent": 66.7
+  },
+  "repository_layer": {
+    "interfaces": {
+      "implemented": 11,
+      "total": 11
+    },
+    "supabase": {
+      "implemented": 10,
+      "total": 11
+    },
+    "postgres": {
+      "implemented": 10,
+      "total": 11
+    },
+    "inmemory": {
+      "implemented": 2,
+      "total": 11
+    }
+  },
+  "direct_calls": {
+    "abstraction_layer": 116,
+    "core_scope_remaining": 3,
+    "optional_scope_remaining": 18
+  },
+  "files_needing_migration": [
+    {
+      "path": "src/server/services/migration_service.py",
+      "calls": 3
+    }
+  ]
+}

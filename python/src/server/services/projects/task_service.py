@@ -3,13 +3,16 @@ Task Service Module for Archon
 
 This module provides core business logic for task operations that can be
 shared between MCP tools and FastAPI endpoints.
+
+Uses ITaskRepository for database abstraction - supports Supabase, PostgreSQL,
+or in-memory backends based on REPOSITORY_TYPE environment variable.
 """
 
-# Removed direct logging import - using unified config
-from datetime import datetime
 from typing import Any
 
-from src.server.utils import get_supabase_client
+from src.core import get_task_repository
+from src.core.domain.interfaces import ITaskRepository
+from src.core.domain.models import Task, TaskStatus
 
 from ...config.logfire_config import get_logger
 
@@ -22,10 +25,16 @@ class TaskService:
     """Service class for task operations"""
 
     VALID_STATUSES = ["todo", "doing", "review", "done"]
+    VALID_PRIORITIES = ["low", "medium", "high", "critical"]
 
-    def __init__(self, supabase_client=None):
-        """Initialize with optional supabase client"""
-        self.supabase_client = supabase_client or get_supabase_client()
+    def __init__(self, task_repository: ITaskRepository | None = None):
+        """
+        Initialize with optional repository.
+
+        Args:
+            task_repository: Repository for task operations. If None, uses container.
+        """
+        self.task_repository = task_repository or get_task_repository()
 
     def validate_status(self, status: str) -> tuple[bool, str]:
         """Validate task status"""
@@ -44,11 +53,10 @@ class TaskService:
 
     def validate_priority(self, priority: str) -> tuple[bool, str]:
         """Validate task priority against allowed enum values"""
-        VALID_PRIORITIES = ["low", "medium", "high", "critical"]
-        if priority not in VALID_PRIORITIES:
+        if priority not in self.VALID_PRIORITIES:
             return (
                 False,
-                f"Invalid priority '{priority}'. Must be one of: {', '.join(VALID_PRIORITIES)}",
+                f"Invalid priority '{priority}'. Must be one of: {', '.join(self.VALID_PRIORITIES)}",
             )
         return True, ""
 
@@ -61,8 +69,8 @@ class TaskService:
         task_order: int = 0,
         priority: str = "medium",
         feature: str | None = None,
-        sources: list[dict[str, Any]] = None,
-        code_examples: list[dict[str, Any]] = None,
+        sources: list[dict[str, Any]] | None = None,
+        code_examples: list[dict[str, Any]] | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         """
         Create a new task under a project with automatic reordering.
@@ -88,82 +96,61 @@ class TaskService:
             if not is_valid:
                 return False, {"error": error_msg}
 
-            task_status = "todo"
+            task_status = TaskStatus.TODO
 
             # REORDERING LOGIC: If inserting at a specific position, increment existing tasks
             if task_order > 0:
-                # Get all tasks in the same project and status with task_order >= new task's order
-                existing_tasks_response = (
-                    self.supabase_client.table("archon_tasks")
-                    .select("id, task_order")
-                    .eq("project_id", project_id)
-                    .eq("status", task_status)
-                    .gte("task_order", task_order)
-                    .execute()
+                reordered_count = await self.task_repository.reorder_tasks(
+                    project_id=project_id,
+                    status=task_status,
+                    starting_order=task_order,
                 )
+                if reordered_count > 0:
+                    logger.info(f"Reordering {reordered_count} existing tasks")
 
-                if existing_tasks_response.data:
-                    logger.info(f"Reordering {len(existing_tasks_response.data)} existing tasks")
+            # Create task model
+            task = Task(
+                project_id=project_id,
+                title=title,
+                description=description,
+                status=task_status,
+                assignee=assignee,
+                task_order=task_order,
+                priority=priority,
+                feature=feature,
+                sources=sources or [],
+                code_examples=code_examples or [],
+            )
 
-                    # Increment task_order for all affected tasks
-                    for existing_task in existing_tasks_response.data:
-                        new_order = existing_task["task_order"] + 1
-                        self.supabase_client.table("archon_tasks").update({
-                            "task_order": new_order,
-                            "updated_at": datetime.now().isoformat(),
-                        }).eq("id", existing_task["id"]).execute()
+            # Create via repository
+            created_task = await self.task_repository.create(task)
 
-            task_data = {
-                "project_id": project_id,
-                "title": title,
-                "description": description,
-                "status": task_status,
-                "assignee": assignee,
-                "task_order": task_order,
-                "priority": priority,
-                "sources": sources or [],
-                "code_examples": code_examples or [],
-                "created_at": datetime.now().isoformat(),
-                "updated_at": datetime.now().isoformat(),
-            }
-
-            if feature:
-                task_data["feature"] = feature
-
-            response = self.supabase_client.table("archon_tasks").insert(task_data).execute()
-
-            if response.data:
-                task = response.data[0]
-
-
-                return True, {
-                    "task": {
-                        "id": task["id"],
-                        "project_id": task["project_id"],
-                        "title": task["title"],
-                        "description": task["description"],
-                        "status": task["status"],
-                        "assignee": task["assignee"],
-                        "task_order": task["task_order"],
-                        "priority": task["priority"],
-                        "created_at": task["created_at"],
-                    }
+            return True, {
+                "task": {
+                    "id": created_task.id,
+                    "project_id": created_task.project_id,
+                    "title": created_task.title,
+                    "description": created_task.description,
+                    "status": created_task.status.value if isinstance(created_task.status, TaskStatus) else created_task.status,
+                    "assignee": created_task.assignee,
+                    "task_order": created_task.task_order,
+                    "priority": created_task.priority,
+                    "created_at": created_task.created_at,
                 }
-            else:
-                return False, {"error": "Failed to create task"}
+            }
 
         except Exception as e:
             logger.error(f"Error creating task: {e}")
             return False, {"error": f"Error creating task: {str(e)}"}
 
-    def list_tasks(
+    async def list_tasks(
         self,
-        project_id: str = None,
-        status: str = None,
+        project_id: str | None = None,
+        status: str | None = None,
         include_closed: bool = False,
         exclude_large_fields: bool = False,
         include_archived: bool = False,
-        search_query: str = None
+        search_query: str | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         """
         List tasks with various filters.
@@ -180,155 +167,97 @@ class TaskService:
             Tuple of (success, result_dict)
         """
         try:
-            # Start with base query
-            if exclude_large_fields:
-                # Select all fields except large JSONB ones
-                query = self.supabase_client.table("archon_tasks").select(
-                    "id, project_id, parent_task_id, title, description, "
-                    "status, assignee, task_order, priority, feature, archived, "
-                    "archived_at, archived_by, created_at, updated_at, "
-                    "sources, code_examples"  # Still fetch for counting, but will process differently
-                )
-            else:
-                query = self.supabase_client.table("archon_tasks").select("*")
-
             # Track filters for debugging
             filters_applied = []
 
-            # Apply filters
-            if project_id:
-                query = query.eq("project_id", project_id)
-                filters_applied.append(f"project_id={project_id}")
-
-            if status:
+            if search_query:
+                # Use search method for keyword queries
+                tasks_list = await self.task_repository.search(
+                    query=search_query,
+                    project_id=project_id,
+                    include_archived=include_archived,
+                    include_closed=include_closed,
+                )
+                filters_applied.append(f"search={search_query}")
+            elif status:
                 # Validate status
                 is_valid, error_msg = self.validate_status(status)
                 if not is_valid:
                     return False, {"error": error_msg}
-                query = query.eq("status", status)
-                filters_applied.append(f"status={status}")
-                # When filtering by specific status, don't apply include_closed filter
-                # as it would be redundant or potentially conflicting
-            elif not include_closed:
-                # Only exclude done tasks if no specific status filter is applied
-                query = query.neq("status", "done")
-                filters_applied.append("exclude done tasks")
 
-            # Apply keyword search if provided
-            if search_query:
-                # Split search query into terms
-                search_terms = search_query.lower().split()
-                
-                # Build the filter expression for AND-of-ORs
-                # Each term must match in at least one field (OR), and all terms must match (AND)
-                if len(search_terms) == 1:
-                    # Single term: simple OR across fields
-                    term = search_terms[0]
-                    query = query.or_(
-                        f"title.ilike.%{term}%,"
-                        f"description.ilike.%{term}%,"
-                        f"feature.ilike.%{term}%"
-                    )
-                else:
-                    # Multiple terms: use text search for proper AND logic
-                    # Note: This requires full-text search columns to be set up in the database
-                    # For now, we'll search for the full phrase in any field
-                    full_query = search_query.lower()
-                    query = query.or_(
-                        f"title.ilike.%{full_query}%,"
-                        f"description.ilike.%{full_query}%,"
-                        f"feature.ilike.%{full_query}%"
-                    )
-                filters_applied.append(f"search={search_query}")
-
-            # Filter out archived tasks only if not including them
-            if not include_archived:
-                query = query.or_("archived.is.null,archived.is.false")
-                filters_applied.append("exclude archived tasks (null or false)")
-            else:
-                filters_applied.append("include all tasks (including archived)")
-
-            logger.debug(f"Listing tasks with filters: {', '.join(filters_applied)}")
-
-            # Execute query and get raw response
-            response = (
-                query.order("task_order", desc=False).order("created_at", desc=False).execute()
-            )
-
-            # Debug: Log task status distribution and filter effectiveness
-            if response.data:
-                status_counts = {}
-                archived_counts = {"null": 0, "true": 0, "false": 0}
-
-                for task in response.data:
-                    task_status = task.get("status", "unknown")
-                    status_counts[task_status] = status_counts.get(task_status, 0) + 1
-
-                    # Check archived field
-                    archived_value = task.get("archived")
-                    if archived_value is None:
-                        archived_counts["null"] += 1
-                    elif archived_value is True:
-                        archived_counts["true"] += 1
-                    else:
-                        archived_counts["false"] += 1
-
-                logger.debug(
-                    f"Retrieved {len(response.data)} tasks. Status distribution: {status_counts}"
+                # Filter by status
+                task_status = TaskStatus(status)
+                tasks_list = await self.task_repository.get_by_status(
+                    status=task_status,
+                    project_id=project_id,
+                    include_archived=include_archived,
                 )
-                logger.debug(f"Archived field distribution: {archived_counts}")
-
-                # If we're filtering by status and getting wrong results, log sample
-                if status and len(response.data) > 0:
-                    first_task = response.data[0]
-                    logger.warning(
-                        f"Status filter: {status}, First task status: {first_task.get('status')}, archived: {first_task.get('archived')}"
-                    )
+                filters_applied.append(f"status={status}")
+            elif project_id:
+                # Filter by project
+                tasks_list = await self.task_repository.get_by_project(
+                    project_id=project_id,
+                    include_archived=include_archived,
+                    include_closed=include_closed,
+                    exclude_large_fields=exclude_large_fields,
+                )
+                filters_applied.append(f"project_id={project_id}")
             else:
-                logger.debug("No tasks found with current filters")
+                # Get all tasks
+                tasks_list = await self.task_repository.get_all(
+                    include_archived=include_archived,
+                    include_closed=include_closed,
+                    exclude_large_fields=exclude_large_fields,
+                )
 
+            if not include_closed and not status:
+                filters_applied.append("excluding closed tasks")
+
+            # Debug logging
+            if tasks_list:
+                status_counts = {}
+                for task in tasks_list:
+                    task_status_val = task.status.value if isinstance(task.status, TaskStatus) else task.status
+                    status_counts[task_status_val] = status_counts.get(task_status_val, 0) + 1
+                logger.debug(
+                    f"Retrieved {len(tasks_list)} tasks. Status distribution: {status_counts}"
+                )
+
+            # Convert to dict format
             tasks = []
-            for task in response.data:
+            for task in tasks_list:
                 task_data = {
-                    "id": task["id"],
-                    "project_id": task["project_id"],
-                    "title": task["title"],
-                    "description": task["description"],
-                    "status": task["status"],
-                    "assignee": task.get("assignee", "User"),
-                    "task_order": task.get("task_order", 0),
-                    "priority": task.get("priority", "medium"),
-                    "feature": task.get("feature"),
-                    "created_at": task["created_at"],
-                    "updated_at": task["updated_at"],
-                    "archived": task.get("archived", False),
+                    "id": task.id,
+                    "project_id": task.project_id,
+                    "title": task.title,
+                    "description": task.description,
+                    "status": task.status.value if isinstance(task.status, TaskStatus) else task.status,
+                    "assignee": task.assignee,
+                    "task_order": task.task_order,
+                    "priority": task.priority,
+                    "feature": task.feature,
+                    "created_at": task.created_at,
+                    "updated_at": task.updated_at,
+                    "archived": task.archived,
                 }
 
                 if not exclude_large_fields:
-                    # Include full JSONB fields
-                    task_data["sources"] = task.get("sources", [])
-                    task_data["code_examples"] = task.get("code_examples", [])
+                    task_data["sources"] = task.sources
+                    task_data["code_examples"] = task.code_examples
                 else:
-                    # Add counts instead of full content
                     task_data["stats"] = {
-                        "sources_count": len(task.get("sources", [])),
-                        "code_examples_count": len(task.get("code_examples", []))
+                        "sources_count": len(task.sources) if task.sources else 0,
+                        "code_examples_count": len(task.code_examples) if task.code_examples else 0,
                     }
 
                 tasks.append(task_data)
 
-            filter_info = []
-            if project_id:
-                filter_info.append(f"project_id={project_id}")
-            if status:
-                filter_info.append(f"status={status}")
-            if not include_closed:
-                filter_info.append("excluding closed tasks")
+            filter_info = filters_applied if filters_applied else ["none"]
 
             return True, {
                 "tasks": tasks,
                 "total_count": len(tasks),
-                "filters_applied": ", ".join(filter_info) if filter_info else "none",
+                "filters_applied": ", ".join(filter_info),
                 "include_closed": include_closed,
             }
 
@@ -336,7 +265,7 @@ class TaskService:
             logger.error(f"Error listing tasks: {e}")
             return False, {"error": f"Error listing tasks: {str(e)}"}
 
-    def get_task(self, task_id: str) -> tuple[bool, dict[str, Any]]:
+    async def get_task(self, task_id: str) -> tuple[bool, dict[str, Any]]:
         """
         Get a specific task by ID.
 
@@ -344,13 +273,29 @@ class TaskService:
             Tuple of (success, result_dict)
         """
         try:
-            response = (
-                self.supabase_client.table("archon_tasks").select("*").eq("id", task_id).execute()
-            )
+            task = await self.task_repository.get_by_id(task_id)
 
-            if response.data:
-                task = response.data[0]
-                return True, {"task": task}
+            if task:
+                task_dict = {
+                    "id": task.id,
+                    "project_id": task.project_id,
+                    "parent_task_id": task.parent_task_id,
+                    "title": task.title,
+                    "description": task.description,
+                    "status": task.status.value if isinstance(task.status, TaskStatus) else task.status,
+                    "assignee": task.assignee,
+                    "task_order": task.task_order,
+                    "priority": task.priority,
+                    "feature": task.feature,
+                    "sources": task.sources,
+                    "code_examples": task.code_examples,
+                    "archived": task.archived,
+                    "archived_at": task.archived_at,
+                    "archived_by": task.archived_by,
+                    "created_at": task.created_at,
+                    "updated_at": task.updated_at,
+                }
+                return True, {"task": task_dict}
             else:
                 return False, {"error": f"Task with ID {task_id} not found"}
 
@@ -368,53 +313,43 @@ class TaskService:
             Tuple of (success, result_dict)
         """
         try:
-            # Build update data
-            update_data = {"updated_at": datetime.now().isoformat()}
-
-            # Validate and add fields
-            if "title" in update_fields:
-                update_data["title"] = update_fields["title"]
-
-            if "description" in update_fields:
-                update_data["description"] = update_fields["description"]
-
+            # Validate fields before update
             if "status" in update_fields:
                 is_valid, error_msg = self.validate_status(update_fields["status"])
                 if not is_valid:
                     return False, {"error": error_msg}
-                update_data["status"] = update_fields["status"]
 
             if "assignee" in update_fields:
                 is_valid, error_msg = self.validate_assignee(update_fields["assignee"])
                 if not is_valid:
                     return False, {"error": error_msg}
-                update_data["assignee"] = update_fields["assignee"]
 
             if "priority" in update_fields:
                 is_valid, error_msg = self.validate_priority(update_fields["priority"])
                 if not is_valid:
                     return False, {"error": error_msg}
-                update_data["priority"] = update_fields["priority"]
 
-            if "task_order" in update_fields:
-                update_data["task_order"] = update_fields["task_order"]
+            # Update task via repository
+            task = await self.task_repository.update(task_id, update_fields)
 
-            if "feature" in update_fields:
-                update_data["feature"] = update_fields["feature"]
-
-            # Update task
-            response = (
-                self.supabase_client.table("archon_tasks")
-                .update(update_data)
-                .eq("id", task_id)
-                .execute()
-            )
-
-            if response.data:
-                task = response.data[0]
-
-
-                return True, {"task": task, "message": "Task updated successfully"}
+            if task:
+                task_dict = {
+                    "id": task.id,
+                    "project_id": task.project_id,
+                    "title": task.title,
+                    "description": task.description,
+                    "status": task.status.value if isinstance(task.status, TaskStatus) else task.status,
+                    "assignee": task.assignee,
+                    "task_order": task.task_order,
+                    "priority": task.priority,
+                    "feature": task.feature,
+                    "sources": task.sources,
+                    "code_examples": task.code_examples,
+                    "archived": task.archived,
+                    "created_at": task.created_at,
+                    "updated_at": task.updated_at,
+                }
+                return True, {"task": task_dict, "message": "Task updated successfully"}
             else:
                 return False, {"error": f"Task with ID {task_id} not found"}
 
@@ -433,34 +368,17 @@ class TaskService:
         """
         try:
             # First, check if task exists and is not already archived
-            task_response = (
-                self.supabase_client.table("archon_tasks").select("*").eq("id", task_id).execute()
-            )
-            if not task_response.data:
+            task = await self.task_repository.get_by_id(task_id)
+            if not task:
                 return False, {"error": f"Task with ID {task_id} not found"}
 
-            task = task_response.data[0]
-            if task.get("archived") is True:
+            if task.archived is True:
                 return False, {"error": f"Task with ID {task_id} is already archived"}
 
             # Archive the task
-            archive_data = {
-                "archived": True,
-                "archived_at": datetime.now().isoformat(),
-                "archived_by": archived_by,
-                "updated_at": datetime.now().isoformat(),
-            }
+            archived_task = await self.task_repository.archive(task_id, archived_by)
 
-            # Archive the main task
-            response = (
-                self.supabase_client.table("archon_tasks")
-                .update(archive_data)
-                .eq("id", task_id)
-                .execute()
-            )
-
-            if response.data:
-
+            if archived_task:
                 return True, {"task_id": task_id, "message": "Task archived successfully"}
             else:
                 return False, {"error": f"Failed to archive task {task_id}"}
@@ -469,12 +387,14 @@ class TaskService:
             logger.error(f"Error archiving task: {e}")
             return False, {"error": f"Error archiving task: {str(e)}"}
 
-    def get_all_project_task_counts(self) -> tuple[bool, dict[str, dict[str, int]]]:
+    async def get_all_project_task_counts(
+        self,
+    ) -> tuple[bool, dict[str, dict[str, int]]]:
         """
         Get task counts for all projects in a single optimized query.
-        
+
         Returns task counts grouped by project_id and status.
-        
+
         Returns:
             Tuple of (success, counts_dict) where counts_dict is:
             {"project-id": {"todo": 5, "doing": 2, "review": 3, "done": 10}}
@@ -482,44 +402,21 @@ class TaskService:
         try:
             logger.debug("Fetching task counts for all projects in batch")
 
-            # Query all non-archived tasks grouped by project_id and status
-            response = (
-                self.supabase_client.table("archon_tasks")
-                .select("project_id, status")
-                .or_("archived.is.null,archived.is.false")
-                .execute()
-            )
+            counts_by_project = await self.task_repository.get_all_project_counts()
 
-            if not response.data:
-                logger.debug("No tasks found")
-                return True, {}
+            # Convert TaskCounts to dict format
+            result = {}
+            for project_id, counts in counts_by_project.items():
+                result[project_id] = {
+                    "todo": counts.todo,
+                    "doing": counts.doing,
+                    "review": counts.review,
+                    "done": counts.done,
+                }
 
-            # Process results into counts by project and status
-            counts_by_project = {}
+            logger.debug(f"Task counts fetched for {len(result)} projects")
 
-            for task in response.data:
-                project_id = task.get("project_id")
-                status = task.get("status")
-
-                if not project_id or not status:
-                    continue
-
-                # Initialize project counts if not exists
-                if project_id not in counts_by_project:
-                    counts_by_project[project_id] = {
-                        "todo": 0,
-                        "doing": 0,
-                        "review": 0,
-                        "done": 0
-                    }
-
-                # Count all statuses separately
-                if status in ["todo", "doing", "review", "done"]:
-                    counts_by_project[project_id][status] += 1
-
-            logger.debug(f"Task counts fetched for {len(counts_by_project)} projects")
-
-            return True, counts_by_project
+            return True, result
 
         except Exception as e:
             logger.error(f"Error fetching task counts: {e}")

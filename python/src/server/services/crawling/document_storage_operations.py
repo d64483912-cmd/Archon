@@ -9,6 +9,9 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from src.core import get_source_repository
+from src.core.domain.models import Source
+
 from ...config.logfire_config import get_logger, safe_logfire_error, safe_logfire_info
 from ..source_management_service import extract_source_summary, update_source_info
 from ..storage.document_storage_service import add_documents_to_supabase
@@ -23,14 +26,16 @@ class DocumentStorageOperations:
     Handles document storage operations for crawled content.
     """
 
-    def __init__(self, supabase_client):
+    def __init__(self, supabase_client=None, source_repository=None):
         """
         Initialize document storage operations.
 
         Args:
-            supabase_client: The Supabase client for database operations
+            supabase_client: Deprecated - kept for backward compatibility, ignored for source operations
+            source_repository: Optional ISourceRepository for database operations
         """
         self.supabase_client = supabase_client
+        self.source_repository = source_repository or get_source_repository()
         self.doc_storage_service = DocumentStorageService(supabase_client)
         self.code_extraction_service = CodeExtractionService(supabase_client)
 
@@ -380,27 +385,23 @@ class DocumentStorageOperations:
                 # Try a simpler approach with minimal data
                 try:
                     safe_logfire_info(f"Attempting fallback source creation for '{source_id}'")
-                    fallback_data = {
-                        "source_id": source_id,
-                        "title": source_id,  # Use source_id as title fallback
-                        "summary": summary,
-                        "total_word_count": source_id_word_counts[source_id],
-                        "metadata": {
+                    fallback_source = Source(
+                        source_id=source_id,
+                        title=source_id,  # Use source_id as title fallback
+                        summary=summary,
+                        total_word_count=source_id_word_counts[source_id],
+                        metadata={
                             "knowledge_type": request.get("knowledge_type", "documentation"),
                             "tags": request.get("tags", []),
                             "auto_generated": True,
                             "fallback_creation": True,
                             "original_url": request.get("url"),
                         },
-                    }
+                        source_url=source_url,
+                        source_display_name=source_display_name,
+                    )
 
-                    # Add new fields if provided
-                    if source_url:
-                        fallback_data["source_url"] = source_url
-                    if source_display_name:
-                        fallback_data["source_display_name"] = source_display_name
-
-                    self.supabase_client.table("archon_sources").upsert(fallback_data).execute()
+                    await self.source_repository.upsert(fallback_source)
                     safe_logfire_info(f"Fallback source creation succeeded for '{source_id}'")
                 except Exception as fallback_error:
                     logger.error(f"Both source creation attempts failed for '{source_id}'", exc_info=True)
@@ -415,13 +416,8 @@ class DocumentStorageOperations:
         if unique_source_ids:
             for source_id in unique_source_ids:
                 try:
-                    source_check = (
-                        self.supabase_client.table("archon_sources")
-                        .select("source_id")
-                        .eq("source_id", source_id)
-                        .execute()
-                    )
-                    if not source_check.data:
+                    source_exists = await self.source_repository.get_by_id(source_id)
+                    if not source_exists:
                         raise Exception(
                             f"Source record verification failed - '{source_id}' does not exist in sources table"
                         )

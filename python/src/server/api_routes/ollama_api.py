@@ -10,15 +10,25 @@ Provides comprehensive REST endpoints for interacting with Ollama instances:
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
+
+from src.core import Setting, get_settings_repository
 
 from ..config.logfire_config import get_logger
 from ..services.llm_provider_service import validate_provider_instance
 from ..services.ollama.embedding_router import embedding_router
 from ..services.ollama.model_discovery_service import model_discovery_service
+
+if TYPE_CHECKING:
+    from src.core.domain.interfaces import ISettingsRepository
+
+
+def _get_settings_repo() -> "ISettingsRepository":
+    """Get the settings repository instance."""
+    return get_settings_repository()
 
 logger = get_logger(__name__)
 
@@ -420,10 +430,9 @@ async def discover_and_store_models_endpoint(request: ModelDiscoveryAndStoreRequ
     try:
         logger.info(f"Starting model discovery and storage for {len(request.instance_urls)} instances")
 
-        from ..utils import get_supabase_client
+        settings_repo = _get_settings_repo()
 
-        # Store using direct database insert
-        supabase = get_supabase_client()
+        
 
         stored_models = []
         instances_checked = 0
@@ -472,14 +481,14 @@ async def discover_and_store_models_endpoint(request: ModelDiscoveryAndStoreRequ
             "total_count": len(stored_models)
         }
 
-        # Upsert into archon_settings table
-        result = supabase.table("archon_settings").upsert({
-            "key": "ollama_discovered_models",
-            "value": json.dumps(models_data),
-            "category": "ollama",
-            "description": "Discovered Ollama models with compatibility information",
-            "updated_at": datetime.now().isoformat()
-        }).execute()
+        # Upsert into archon_settings table using repository
+        setting = Setting(
+            key="ollama_discovered_models",
+            value=json.dumps(models_data),
+            category="ollama",
+            description="Discovered Ollama models with compatibility information",
+        )
+        await settings_repo.upsert_setting(setting)
 
         logger.info(f"Stored {len(stored_models)} models from {instances_checked} instances")
 
@@ -507,12 +516,11 @@ async def get_stored_models_endpoint() -> ModelListResponse:
     try:
         logger.info("Retrieving stored Ollama models")
 
-        from ..utils import get_supabase_client
-        supabase = get_supabase_client()
+        settings_repo = _get_settings_repo()
 
         # Get stored models from archon_settings
-        result = supabase.table("archon_settings").select("value").eq("key", "ollama_discovered_models").execute()
-        models_setting = result.data[0]["value"] if result.data else None
+        setting = await settings_repo.get_setting_by_key("ollama_discovered_models")
+        models_setting = setting.value if setting else None
 
         if not models_setting:
             return ModelListResponse(
@@ -967,9 +975,9 @@ async def discover_models_with_real_details(request: ModelDiscoveryAndStoreReque
 
         import httpx
 
-        from ..utils import get_supabase_client
+        settings_repo = _get_settings_repo()
 
-        supabase = get_supabase_client()
+        
         stored_models = []
         instances_checked = 0
 
@@ -1116,12 +1124,14 @@ async def discover_models_with_real_details(request: ModelDiscoveryAndStoreReque
         embedding_models_with_dims = [m for m in stored_models if m.get('model_type') == 'embedding' and m.get('embedding_dimensions')]
         logger.info(f"Storing {len(embedding_models_with_dims)} embedding models with dimensions: {[(m['name'], m.get('embedding_dimensions')) for m in embedding_models_with_dims]}")
 
-        # Update the stored models
-        result = supabase.table("archon_settings").update({
-            "value": json.dumps(models_data),
-            "description": "Real Ollama model data from API endpoints",
-            "updated_at": datetime.now().isoformat()
-        }).eq("key", "ollama_discovered_models").execute()
+        # Update the stored models using repository
+        setting = Setting(
+            key="ollama_discovered_models",
+            value=json.dumps(models_data),
+            category="ollama",
+            description="Real Ollama model data from API endpoints",
+        )
+        await settings_repo.upsert_setting(setting)
 
         logger.info(f"Stored {len(stored_models)} models with real data from {instances_checked} instances")
 
