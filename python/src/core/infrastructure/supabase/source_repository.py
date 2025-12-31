@@ -142,6 +142,56 @@ class SupabaseSourceRepository(ISourceRepository):
 
         return results
 
+    async def list_sources_paginated(
+        self,
+        page: int = 1,
+        per_page: int = 20,
+        knowledge_type: str | None = None,
+        search: str | None = None,
+    ) -> tuple[list[Source], int]:
+        """List sources with pagination and optional filters."""
+        # Build count query
+        count_query = self._client.table(self.TABLE).select("*", count="exact", head=True)
+
+        if knowledge_type:
+            count_query = count_query.contains("metadata", {"knowledge_type": knowledge_type})
+
+        if search:
+            search_pattern = f"%{search}%"
+            count_query = count_query.or_(
+                f"title.ilike.{search_pattern},summary.ilike.{search_pattern}"
+            )
+
+        count_result = count_query.execute()
+        total = count_result.count if hasattr(count_result, "count") and count_result.count else 0
+
+        # Build main query
+        query = self._client.table(self.TABLE).select(
+            "source_id, title, summary, metadata, source_url, created_at, updated_at"
+        )
+
+        if knowledge_type:
+            query = query.contains("metadata", {"knowledge_type": knowledge_type})
+
+        if search:
+            search_pattern = f"%{search}%"
+            query = query.or_(
+                f"title.ilike.{search_pattern},summary.ilike.{search_pattern}"
+            )
+
+        # Apply pagination
+        start_idx = (page - 1) * per_page
+        query = query.range(start_idx, start_idx + per_page - 1)
+        query = query.order("updated_at", desc=True)
+
+        result = query.execute()
+        sources = []
+        if result.data:
+            for row in result.data:
+                sources.append(Source.from_db_row(row))
+
+        return sources, total
+
     # =========================================================================
     # Mutation Operations
     # =========================================================================

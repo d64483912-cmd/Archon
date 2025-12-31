@@ -251,6 +251,44 @@ class SupabasePageRepository(IPageRepository):
         response = query.execute()
         return response.count or 0
 
+    async def list_chunks_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+        domain_filter: str | None = None,
+    ) -> tuple[list[CrawledPage], int]:
+        """List chunks with pagination."""
+        # Get total count
+        count_query = self._client.table(self.CHUNKS_TABLE).select("id", count="exact", head=True)
+        count_query = count_query.eq("source_id", source_id)
+
+        if domain_filter:
+            count_query = count_query.ilike("url", f"%{domain_filter}%")
+
+        count_result = count_query.execute()
+        total = count_result.count if hasattr(count_result, "count") else 0
+
+        # Get paginated results
+        offset = (page - 1) * per_page
+        query = self._client.table(self.CHUNKS_TABLE).select("id, source_id, content, metadata, url, chunk_number, page_id")
+        query = query.eq("source_id", source_id)
+
+        if domain_filter:
+            query = query.ilike("url", f"%{domain_filter}%")
+
+        query = query.order("url", desc=False).order("id", desc=False)
+        query = query.range(offset, offset + per_page - 1)
+
+        result = query.execute()
+
+        chunks = []
+        if result.data:
+            for row in result.data:
+                chunks.append(self._row_to_crawled_page(row))
+
+        return chunks, total
+
     # =========================================================================
     # Page Operations
     # =========================================================================
@@ -356,6 +394,33 @@ class SupabasePageRepository(IPageRepository):
                     urls.add(url)
 
         return list(urls)
+
+    async def get_first_urls_by_sources(self, source_ids: list[str]) -> dict[str, str]:
+        """Get the first (earliest created) URL for each source."""
+        if not source_ids:
+            return {}
+
+        result = (
+            self._client.table(self.CHUNKS_TABLE)
+            .select("source_id, url")
+            .in_("source_id", source_ids)
+            .order("created_at", desc=False)
+            .execute()
+        )
+
+        # Group by source_id, keeping first URL for each
+        urls = {}
+        for item in result.data or []:
+            source_id = item.get("source_id")
+            if source_id and source_id not in urls:
+                urls[source_id] = item.get("url", f"source://{source_id}")
+
+        # Provide defaults for any missing
+        for source_id in source_ids:
+            if source_id not in urls:
+                urls[source_id] = f"source://{source_id}"
+
+        return urls
 
     async def health_check(self) -> bool:
         """Check if Supabase connection is healthy."""

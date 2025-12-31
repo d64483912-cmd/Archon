@@ -196,6 +196,26 @@ class ICodeExampleRepository(ABC):
         pass
 
     @abstractmethod
+    async def list_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+    ) -> tuple[list[CodeExample], int]:
+        """
+        List code examples with pagination.
+
+        Args:
+            source_id: Source ID to filter by
+            page: Page number (1-based)
+            per_page: Items per page
+
+        Returns:
+            Tuple of (code examples list, total count)
+        """
+        pass
+
+    @abstractmethod
     async def list_languages(self) -> list[str]:
         """
         List all unique programming languages in code examples.

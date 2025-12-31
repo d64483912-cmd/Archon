@@ -366,6 +366,63 @@ class PostgresPageRepository(IPageRepository):
 
         return count or 0
 
+    async def list_chunks_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+        domain_filter: str | None = None,
+    ) -> tuple[list[CrawledPage], int]:
+        """List chunks with pagination."""
+        pool = await self._ensure_pool()
+
+        # Build count query
+        if domain_filter:
+            count_query = f"""
+                SELECT COUNT(*) FROM {self.CHUNKS_TABLE}
+                WHERE source_id = $1 AND url ILIKE $2
+            """
+            count_params = [source_id, f"%{domain_filter}%"]
+        else:
+            count_query = f"""
+                SELECT COUNT(*) FROM {self.CHUNKS_TABLE}
+                WHERE source_id = $1
+            """
+            count_params = [source_id]
+
+        async with pool.acquire() as conn:
+            total = await conn.fetchval(count_query, *count_params) or 0
+
+        # Build data query
+        offset = (page - 1) * per_page
+        if domain_filter:
+            data_query = f"""
+                SELECT id, source_id, content, metadata, url, chunk_number, page_id
+                FROM {self.CHUNKS_TABLE}
+                WHERE source_id = $1 AND url ILIKE $2
+                ORDER BY url ASC, id ASC
+                LIMIT $3 OFFSET $4
+            """
+            data_params = [source_id, f"%{domain_filter}%", per_page, offset]
+        else:
+            data_query = f"""
+                SELECT id, source_id, content, metadata, url, chunk_number, page_id
+                FROM {self.CHUNKS_TABLE}
+                WHERE source_id = $1
+                ORDER BY url ASC, id ASC
+                LIMIT $2 OFFSET $3
+            """
+            data_params = [source_id, per_page, offset]
+
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(data_query, *data_params)
+
+        chunks = []
+        for row in rows:
+            chunks.append(self._row_to_crawled_page(dict(row)))
+
+        return chunks, total
+
     # =========================================================================
     # Page Operations (archon_page_metadata)
     # =========================================================================
@@ -525,6 +582,37 @@ class PostgresPageRepository(IPageRepository):
                 rows = await conn.fetch(query)
 
         return [row["url"] for row in rows if row["url"]]
+
+    async def get_first_urls_by_sources(self, source_ids: list[str]) -> dict[str, str]:
+        """Get the first (earliest created) URL for each source."""
+        if not source_ids:
+            return {}
+
+        pool = await self._ensure_pool()
+
+        # Use DISTINCT ON to get first URL per source_id
+        query = f"""
+            SELECT DISTINCT ON (source_id) source_id, url
+            FROM {self.CHUNKS_TABLE}
+            WHERE source_id = ANY($1)
+            ORDER BY source_id, created_at ASC
+        """
+
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(query, source_ids)
+
+        # Build result dict
+        urls = {}
+        for row in rows:
+            source_id = row["source_id"]
+            urls[source_id] = row["url"] or f"source://{source_id}"
+
+        # Provide defaults for any missing
+        for source_id in source_ids:
+            if source_id not in urls:
+                urls[source_id] = f"source://{source_id}"
+
+        return urls
 
     async def health_check(self) -> bool:
         """Check if PostgreSQL connection is healthy."""

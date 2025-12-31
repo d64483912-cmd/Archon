@@ -427,6 +427,86 @@ def get_settings_repository() -> "ISettingsRepository":
     return _settings_repository_instance
 
 
+# Prompt repository singleton
+_prompt_repository_instance: "IPromptRepository | None" = None
+_prompt_repository_override: "IPromptRepository | None" = None
+
+
+def get_prompt_repository() -> "IPromptRepository":
+    """
+    Get the prompt repository instance based on REPOSITORY_TYPE.
+
+    Creates a singleton instance. Test overrides take precedence.
+
+    Returns:
+        IPromptRepository implementation based on configuration
+    """
+    global _prompt_repository_instance
+
+    # Check for test override first
+    if _prompt_repository_override is not None:
+        return _prompt_repository_override
+
+    # Return cached instance if available
+    if _prompt_repository_instance is not None:
+        return _prompt_repository_instance
+
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.prompt_repository import SupabasePromptRepository
+        _prompt_repository_instance = SupabasePromptRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.prompt_repository import PostgresPromptRepository
+        _prompt_repository_instance = PostgresPromptRepository()
+    elif repo_type == "memory":
+        raise NotImplementedError("InMemoryPromptRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _prompt_repository_instance
+
+
+# Migration repository singleton
+_migration_repository_instance: "IMigrationRepository | None" = None
+_migration_repository_override: "IMigrationRepository | None" = None
+
+
+def get_migration_repository() -> "IMigrationRepository":
+    """
+    Get the migration repository instance based on REPOSITORY_TYPE.
+
+    Creates a singleton instance. Test overrides take precedence.
+
+    Returns:
+        IMigrationRepository implementation based on configuration
+    """
+    global _migration_repository_instance
+
+    # Check for test override first
+    if _migration_repository_override is not None:
+        return _migration_repository_override
+
+    # Return cached instance if available
+    if _migration_repository_instance is not None:
+        return _migration_repository_instance
+
+    repo_type = get_repository_type()
+
+    if repo_type == "supabase":
+        from .infrastructure.supabase.migration_repository import SupabaseMigrationRepository
+        _migration_repository_instance = SupabaseMigrationRepository()
+    elif repo_type == "postgres":
+        from .infrastructure.postgres.migration_repository import PostgresMigrationRepository
+        _migration_repository_instance = PostgresMigrationRepository()
+    elif repo_type == "memory":
+        raise NotImplementedError("InMemoryMigrationRepository not yet implemented")
+    else:
+        raise ValueError(f"Unknown repository type: {repo_type}. Valid options: 'supabase', 'postgres', 'memory'")
+
+    return _migration_repository_instance
+
+
 def get_embedding_service() -> "IEmbeddingService":
     """
     Get the embedding service instance.

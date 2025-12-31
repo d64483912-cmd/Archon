@@ -265,6 +265,50 @@ class SupabaseCodeExampleRepository(ICodeExampleRepository):
         response = query.execute()
         return response.count or 0
 
+    async def list_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+    ) -> tuple[list["CodeExample"], int]:
+        """List code examples with pagination."""
+        from ...domain.models.code_example import CodeExample
+
+        # Get total count
+        count_result = (
+            self._client.table(self.TABLE_NAME)
+            .select("id", count="exact", head=True)
+            .eq("source_id", source_id)
+            .execute()
+        )
+        total = count_result.count if hasattr(count_result, "count") else 0
+
+        # Get paginated results
+        offset = (page - 1) * per_page
+        result = (
+            self._client.table(self.TABLE_NAME)
+            .select("id, source_id, url, chunk_number, content, summary, metadata")
+            .eq("source_id", source_id)
+            .order("id", desc=False)
+            .range(offset, offset + per_page - 1)
+            .execute()
+        )
+
+        examples = []
+        if result.data:
+            for row in result.data:
+                examples.append(CodeExample(
+                    id=row.get("id"),
+                    source_id=row.get("source_id", ""),
+                    url=row.get("url", ""),
+                    chunk_number=row.get("chunk_number", 0),
+                    content=row.get("content", ""),
+                    summary=row.get("summary", ""),
+                    metadata=row.get("metadata", {}),
+                ))
+
+        return examples, total
+
     async def list_languages(self) -> list[str]:
         """List all unique programming languages in code examples."""
         response = self._client.table(self.TABLE).select("metadata").execute()

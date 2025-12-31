@@ -7,7 +7,7 @@ Optimized for frequent polling and card displays.
 
 from typing import Any, Optional
 
-from src.core import get_code_example_repository, get_page_repository
+from src.core import get_code_example_repository, get_page_repository, get_source_repository
 
 from ...config.logfire_config import safe_logfire_info, safe_logfire_error
 
@@ -23,18 +23,21 @@ class KnowledgeSummaryService:
         supabase_client=None,
         page_repository=None,
         code_example_repository=None,
+        source_repository=None,
     ):
         """
         Initialize the knowledge summary service.
 
         Args:
-            supabase_client: The Supabase client for database operations (kept for source queries)
+            supabase_client: The Supabase client for database operations (legacy, kept for compatibility)
             page_repository: Optional IPageRepository for page/chunk operations
             code_example_repository: Optional ICodeExampleRepository for code example operations
+            source_repository: Optional ISourceRepository for source operations
         """
         self.supabase = supabase_client
         self.page_repository = page_repository or get_page_repository()
         self.code_example_repository = code_example_repository or get_code_example_repository()
+        self.source_repository = source_repository or get_source_repository()
 
     async def get_summaries(
         self,
@@ -63,48 +66,26 @@ class KnowledgeSummaryService:
         try:
             safe_logfire_info(f"Fetching knowledge summaries | page={page} | per_page={per_page}")
 
-            # Build base query - select only needed fields, including source_url
-            # TODO: Add ISourceRepository.list_paginated() to abstract this
-            query = self.supabase.from_("archon_sources").select(
-                "source_id, title, summary, metadata, source_url, created_at, updated_at"
+            # Use repository for paginated source listing
+            source_objects, total = await self.source_repository.list_sources_paginated(
+                page=page,
+                per_page=per_page,
+                knowledge_type=knowledge_type,
+                search=search,
             )
 
-            # Apply filters
-            if knowledge_type:
-                query = query.contains("metadata", {"knowledge_type": knowledge_type})
-
-            if search:
-                search_pattern = f"%{search}%"
-                query = query.or_(
-                    f"title.ilike.{search_pattern},summary.ilike.{search_pattern}"
-                )
-
-            # Get total count
-            # TODO: Add ISourceRepository.count_with_filters() to abstract this
-            count_query = self.supabase.from_("archon_sources").select(
-                "*", count="exact", head=True
-            )
-
-            if knowledge_type:
-                count_query = count_query.contains("metadata", {"knowledge_type": knowledge_type})
-
-            if search:
-                search_pattern = f"%{search}%"
-                count_query = count_query.or_(
-                    f"title.ilike.{search_pattern},summary.ilike.{search_pattern}"
-                )
-
-            count_result = count_query.execute()
-            total = count_result.count if hasattr(count_result, "count") else 0
-
-            # Apply pagination
-            start_idx = (page - 1) * per_page
-            query = query.range(start_idx, start_idx + per_page - 1)
-            query = query.order("updated_at", desc=True)
-
-            # Execute main query
-            result = query.execute()
-            sources = result.data if result.data else []
+            # Convert Source objects to dicts for API response
+            sources = []
+            for src in source_objects:
+                sources.append({
+                    "source_id": src.source_id,
+                    "title": src.title,
+                    "summary": src.summary,
+                    "metadata": src.metadata,
+                    "source_url": src.source_url,
+                    "created_at": src.created_at.isoformat() if src.created_at else None,
+                    "updated_at": src.updated_at.isoformat() if src.updated_at else None,
+                })
 
             # Get source IDs for batch operations
             source_ids = [s["source_id"] for s in sources]
@@ -236,29 +217,8 @@ class KnowledgeSummaryService:
             Dict mapping source_id to first URL
         """
         try:
-            # TODO: Add IPageRepository.get_first_urls_by_sources() to abstract this
-            # For now, still uses Supabase directly for batch efficiency
-            result = (
-                self.supabase.from_("archon_crawled_pages")
-                .select("source_id, url")
-                .in_("source_id", source_ids)
-                .order("created_at", desc=False)
-                .execute()
-            )
-
-            # Group by source_id, keeping first URL for each
-            urls = {}
-            for item in result.data or []:
-                source_id = item["source_id"]
-                if source_id not in urls:
-                    urls[source_id] = item["url"]
-
-            # Provide defaults for any missing
-            for source_id in source_ids:
-                if source_id not in urls:
-                    urls[source_id] = f"source://{source_id}"
-
-            return urls
+            # Use repository for database abstraction
+            return await self.page_repository.get_first_urls_by_sources(source_ids)
 
         except Exception as e:
             safe_logfire_error(f"Failed to get first URLs | error={str(e)}")

@@ -95,6 +95,28 @@ class ISourceRepository(ABC):
         """
         pass
 
+    @abstractmethod
+    async def list_sources_paginated(
+        self,
+        page: int = 1,
+        per_page: int = 20,
+        knowledge_type: str | None = None,
+        search: str | None = None,
+    ) -> tuple[list[Source], int]:
+        """
+        List sources with pagination and optional filters.
+
+        Args:
+            page: Page number (1-based)
+            per_page: Items per page
+            knowledge_type: Optional filter by metadata.knowledge_type
+            search: Optional text to search in title, summary
+
+        Returns:
+            Tuple of (list of Source instances, total count)
+        """
+        pass
+
     # =========================================================================
     # Mutation Operations
     # =========================================================================

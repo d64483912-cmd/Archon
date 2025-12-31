@@ -9,8 +9,9 @@ fast access during agent operations.
 # Removed direct logging import - using unified config
 from datetime import datetime
 
+from src.core import get_prompt_repository
+
 from ..config.logfire_config import get_logger
-from ..utils import get_supabase_client
 
 logger = get_logger(__name__)
 
@@ -35,14 +36,12 @@ class PromptService:
         """
         try:
             logger.info("Loading prompts from database...")
-            supabase = get_supabase_client()
 
-            response = supabase.table("archon_prompts").select("*").execute()
+            # Use repository for database abstraction
+            prompt_repo = get_prompt_repository()
+            self._prompts = await prompt_repo.get_all_prompts()
 
-            if response.data:
-                self._prompts = {
-                    prompt["prompt_name"]: prompt["prompt"] for prompt in response.data
-                }
+            if self._prompts:
                 self._last_loaded = datetime.now()
                 logger.info(f"Loaded {len(self._prompts)} prompts into memory")
             else:

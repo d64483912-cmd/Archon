@@ -216,6 +216,58 @@ class PostgresSourceRepository(ISourceRepository):
 
         return [Source.from_db_row(dict(row)) for row in rows]
 
+    async def list_sources_paginated(
+        self,
+        page: int = 1,
+        per_page: int = 20,
+        knowledge_type: str | None = None,
+        search: str | None = None,
+    ) -> tuple[list[Source], int]:
+        """List sources with pagination and optional filters."""
+        pool = await self._ensure_pool()
+
+        conditions = []
+        params = []
+        param_idx = 1
+
+        if knowledge_type:
+            conditions.append(f"metadata->>'knowledge_type' = ${param_idx}")
+            params.append(knowledge_type)
+            param_idx += 1
+
+        if search:
+            conditions.append(f"(title ILIKE ${param_idx} OR summary ILIKE ${param_idx})")
+            params.append(f"%{search}%")
+            param_idx += 1
+
+        where_clause = " AND ".join(conditions) if conditions else "TRUE"
+
+        # Get count
+        count_sql = f"""
+            SELECT COUNT(*) as total FROM {self.TABLE}
+            WHERE {where_clause}
+        """
+
+        # Get paginated data
+        offset = (page - 1) * per_page
+        data_sql = f"""
+            SELECT source_id, title, summary, metadata, source_url, created_at, updated_at
+            FROM {self.TABLE}
+            WHERE {where_clause}
+            ORDER BY updated_at DESC
+            LIMIT ${param_idx} OFFSET ${param_idx + 1}
+        """
+        data_params = params + [per_page, offset]
+
+        async with pool.acquire() as conn:
+            count_row = await conn.fetchrow(count_sql, *params)
+            total = count_row["total"] if count_row else 0
+
+            rows = await conn.fetch(data_sql, *data_params)
+
+        sources = [Source.from_db_row(dict(row)) for row in rows]
+        return sources, total
+
     # =========================================================================
     # Mutation Operations
     # =========================================================================

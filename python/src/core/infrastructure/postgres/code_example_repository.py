@@ -370,6 +370,49 @@ class PostgresCodeExampleRepository(ICodeExampleRepository):
 
         return count or 0
 
+    async def list_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+    ) -> tuple[list["CodeExample"], int]:
+        """List code examples with pagination."""
+        from ...domain.models.code_example import CodeExample
+
+        pool = await self._ensure_pool()
+
+        # Get total count
+        count_query = f"SELECT COUNT(*) FROM {self.TABLE_NAME} WHERE source_id = $1"
+        async with pool.acquire() as conn:
+            total = await conn.fetchval(count_query, source_id) or 0
+
+        # Get paginated results
+        offset = (page - 1) * per_page
+        data_query = f"""
+            SELECT id, source_id, url, chunk_number, content, summary, metadata
+            FROM {self.TABLE_NAME}
+            WHERE source_id = $1
+            ORDER BY id ASC
+            LIMIT $2 OFFSET $3
+        """
+
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(data_query, source_id, per_page, offset)
+
+        examples = []
+        for row in rows:
+            examples.append(CodeExample(
+                id=row.get("id"),
+                source_id=row.get("source_id", ""),
+                url=row.get("url", ""),
+                chunk_number=row.get("chunk_number", 0),
+                content=row.get("content", ""),
+                summary=row.get("summary", ""),
+                metadata=row.get("metadata", {}),
+            ))
+
+        return examples, total
+
     async def list_languages(self) -> list[str]:
         """List all unique programming languages in code examples."""
         pool = await self._ensure_pool()

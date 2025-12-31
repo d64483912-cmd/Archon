@@ -157,6 +157,28 @@ class IPageRepository(ABC):
         """
         pass
 
+    @abstractmethod
+    async def list_chunks_paginated(
+        self,
+        source_id: str,
+        page: int = 1,
+        per_page: int = 50,
+        domain_filter: str | None = None,
+    ) -> tuple[list[CrawledPage], int]:
+        """
+        List chunks with pagination.
+
+        Args:
+            source_id: Source ID to filter by
+            page: Page number (1-based)
+            per_page: Items per page
+            domain_filter: Optional URL domain filter
+
+        Returns:
+            Tuple of (chunks list, total count)
+        """
+        pass
+
     # =========================================================================
     # Page Operations (archon_page_metadata)
     # =========================================================================
@@ -273,6 +295,21 @@ class IPageRepository(ABC):
 
         Returns:
             List of unique URLs
+        """
+        pass
+
+    @abstractmethod
+    async def get_first_urls_by_sources(self, source_ids: list[str]) -> dict[str, str]:
+        """
+        Get the first (earliest created) URL for each source.
+
+        Used by summary service to provide representative URLs for sources.
+
+        Args:
+            source_ids: List of source IDs to get URLs for
+
+        Returns:
+            Dict mapping source_id to first URL (or default if none found)
         """
         pass
 

@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import logfire
-from supabase import Client
 
-from .client_manager import get_supabase_client
+from src.core import get_migration_repository
+
 from ..config.version import ARCHON_VERSION
 
 
@@ -43,18 +43,18 @@ class MigrationService:
     """Service for managing database migrations."""
 
     def __init__(self):
-        self._supabase: Client | None = None
+        self._migration_repo = None
         # Handle both Docker (/app/migration) and local (./migration) environments
         if Path("/app/migration").exists():
             self._migrations_dir = Path("/app/migration")
         else:
             self._migrations_dir = Path("migration")
 
-    def _get_supabase_client(self) -> Client:
-        """Get or create Supabase client."""
-        if not self._supabase:
-            self._supabase = get_supabase_client()
-        return self._supabase
+    def _get_migration_repository(self):
+        """Get or create migration repository."""
+        if not self._migration_repo:
+            self._migration_repo = get_migration_repository()
+        return self._migration_repo
 
     async def check_migrations_table_exists(self) -> bool:
         """
@@ -64,37 +64,11 @@ class MigrationService:
             True if table exists, False otherwise
         """
         try:
-            supabase = self._get_supabase_client()
-
-            # Query to check if table exists
-            result = supabase.rpc(
-                "sql",
-                {
-                    "query": """
-                        SELECT EXISTS (
-                            SELECT 1
-                            FROM information_schema.tables
-                            WHERE table_schema = 'public'
-                            AND table_name = 'archon_migrations'
-                        ) as exists
-                    """
-                }
-            ).execute()
-
-            # Check if result indicates table exists
-            if result.data and len(result.data) > 0:
-                return result.data[0].get("exists", False)
+            migration_repo = self._get_migration_repository()
+            return await migration_repo.table_exists()
+        except Exception as e:
+            logfire.info(f"Error checking migrations table: {e}")
             return False
-        except Exception:
-            # If the SQL function doesn't exist or query fails, try direct query
-            try:
-                supabase = self._get_supabase_client()
-                # Try to select from the table with limit 0
-                supabase.table("archon_migrations").select("id").limit(0).execute()
-                return True
-            except Exception as e:
-                logfire.info(f"Migrations table does not exist: {e}")
-                return False
 
     async def get_applied_migrations(self) -> list[MigrationRecord]:
         """
@@ -104,15 +78,10 @@ class MigrationService:
             List of MigrationRecord objects
         """
         try:
-            # Check if table exists first
-            if not await self.check_migrations_table_exists():
-                logfire.info("Migrations table does not exist, returning empty list")
-                return []
+            migration_repo = self._get_migration_repository()
+            migration_data = await migration_repo.get_applied_migrations()
 
-            supabase = self._get_supabase_client()
-            result = supabase.table("archon_migrations").select("*").order("applied_at", desc=True).execute()
-
-            return [MigrationRecord(row) for row in result.data]
+            return [MigrationRecord(row) for row in migration_data]
         except Exception as e:
             logfire.error(f"Error fetching applied migrations: {e}")
             # Return empty list if we can't fetch migrations

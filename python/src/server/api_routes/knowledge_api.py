@@ -30,6 +30,7 @@ from ..services.knowledge import DatabaseMetricsService, KnowledgeItemService, K
 from ..services.search.rag_service import RAGService
 from ..services.storage import DocumentStorageService
 from ..utils import get_supabase_client
+from src.core import get_page_repository, get_code_example_repository
 from ..utils.document_processing import extract_text_from_document
 
 # Get logger for this module
@@ -390,45 +391,30 @@ async def get_knowledge_item_chunks(
             f"limit={limit} | offset={offset}"
         )
 
-        supabase = get_supabase_client()
+        # Use repository for database abstraction
+        page_repo = get_page_repository()
 
-        # First get total count
-        count_query = supabase.from_("archon_crawled_pages").select(
-            "id", count="exact", head=True
+        # Convert offset/limit to page/per_page
+        page_num = (offset // limit) + 1 if limit > 0 else 1
+
+        # Fetch paginated chunks using repository
+        chunk_objects, total = await page_repo.list_chunks_paginated(
+            source_id=source_id,
+            page=page_num,
+            per_page=limit,
+            domain_filter=domain_filter,
         )
-        count_query = count_query.eq("source_id", source_id)
 
-        if domain_filter:
-            count_query = count_query.ilike("url", f"%{domain_filter}%")
-
-        count_result = count_query.execute()
-        total = count_result.count if hasattr(count_result, "count") else 0
-
-        # Build the main query with pagination
-        query = supabase.from_("archon_crawled_pages").select(
-            "id, source_id, content, metadata, url"
-        )
-        query = query.eq("source_id", source_id)
-
-        # Apply domain filtering if provided
-        if domain_filter:
-            query = query.ilike("url", f"%{domain_filter}%")
-
-        # Deterministic ordering (URL then id)
-        query = query.order("url", desc=False).order("id", desc=False)
-
-        # Apply pagination
-        query = query.range(offset, offset + limit - 1)
-
-        result = query.execute()
-        # Check for error more explicitly to work with mocks
-        if hasattr(result, "error") and result.error is not None:
-            safe_logfire_error(
-                f"Supabase query error | source_id={source_id} | error={result.error}"
-            )
-            raise HTTPException(status_code=500, detail={"error": str(result.error)})
-
-        chunks = result.data if result.data else []
+        # Convert CrawledPage objects to dicts for API response
+        chunks = []
+        for chunk in chunk_objects:
+            chunks.append({
+                "id": chunk.id,
+                "source_id": chunk.source_id,
+                "content": chunk.content,
+                "metadata": chunk.metadata,
+                "url": chunk.url,
+            })
 
         # Extract useful fields from metadata to top level for frontend
         # This ensures the API response matches the TypeScript DocumentChunk interface
@@ -546,35 +532,29 @@ async def get_knowledge_item_code_examples(
             f"Fetching code examples | source_id={source_id} | limit={limit} | offset={offset}"
         )
 
-        supabase = get_supabase_client()
+        # Use repository for database abstraction
+        code_example_repo = get_code_example_repository()
 
-        # First get total count
-        count_result = (
-            supabase.from_("archon_code_examples")
-            .select("id", count="exact", head=True)
-            .eq("source_id", source_id)
-            .execute()
-        )
-        total = count_result.count if hasattr(count_result, "count") else 0
+        # Convert offset/limit to page/per_page
+        page_num = (offset // limit) + 1 if limit > 0 else 1
 
-        # Get paginated code examples
-        result = (
-            supabase.from_("archon_code_examples")
-            .select("id, source_id, content, summary, metadata")
-            .eq("source_id", source_id)
-            .order("id", desc=False)  # Deterministic ordering
-            .range(offset, offset + limit - 1)
-            .execute()
+        # Fetch paginated code examples using repository
+        example_objects, total = await code_example_repo.list_paginated(
+            source_id=source_id,
+            page=page_num,
+            per_page=limit,
         )
 
-        # Check for error to match chunks endpoint pattern
-        if hasattr(result, "error") and result.error is not None:
-            safe_logfire_error(
-                f"Supabase query error (code examples) | source_id={source_id} | error={result.error}"
-            )
-            raise HTTPException(status_code=500, detail={"error": str(result.error)})
-
-        code_examples = result.data if result.data else []
+        # Convert CodeExample objects to dicts for API response
+        code_examples = []
+        for example in example_objects:
+            code_examples.append({
+                "id": example.id,
+                "source_id": example.source_id,
+                "content": example.content,
+                "summary": example.summary,
+                "metadata": example.metadata,
+            })
 
         # Extract title and example_name from metadata to top level for frontend
         # This ensures the API response matches the TypeScript CodeExample interface
