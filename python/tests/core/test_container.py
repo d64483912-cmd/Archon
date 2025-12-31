@@ -220,3 +220,130 @@ class TestSupabaseRepositoryRequirements:
                 container.get_page_repository()
 
             assert "SUPABASE_URL" in str(exc_info.value)
+
+
+class TestPostgresRepositoryInstantiation:
+    """Tests for PostgreSQL repository instantiation with credentials."""
+
+    POSTGRES_ENV = {
+        "REPOSITORY_TYPE": "postgres",
+        "POSTGRES_URL": "postgresql://test:test@localhost:5432/test",
+    }
+
+    def test_get_postgres_page_repository(self):
+        """Test getting PostgresPageRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.page_repository import (
+                PostgresPageRepository,
+            )
+
+            repo = container.get_page_repository()
+
+            assert isinstance(repo, PostgresPageRepository)
+
+    def test_get_postgres_source_repository(self):
+        """Test getting PostgresSourceRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.source_repository import (
+                PostgresSourceRepository,
+            )
+
+            repo = container.get_source_repository()
+
+            assert isinstance(repo, PostgresSourceRepository)
+
+    def test_get_postgres_code_example_repository(self):
+        """Test getting PostgresCodeExampleRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.code_example_repository import (
+                PostgresCodeExampleRepository,
+            )
+
+            repo = container.get_code_example_repository()
+
+            assert isinstance(repo, PostgresCodeExampleRepository)
+
+    def test_get_postgres_project_repository(self):
+        """Test getting PostgresProjectRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.project_repository import (
+                PostgresProjectRepository,
+            )
+
+            repo = container.get_project_repository()
+
+            assert isinstance(repo, PostgresProjectRepository)
+
+    def test_get_postgres_task_repository(self):
+        """Test getting PostgresTaskRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.task_repository import (
+                PostgresTaskRepository,
+            )
+
+            repo = container.get_task_repository()
+
+            assert isinstance(repo, PostgresTaskRepository)
+
+    def test_get_postgres_settings_repository(self):
+        """Test getting PostgresSettingsRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.settings_repository import (
+                PostgresSettingsRepository,
+            )
+
+            repo = container.get_settings_repository()
+
+            assert isinstance(repo, PostgresSettingsRepository)
+
+    def test_get_postgres_version_repository(self):
+        """Test getting PostgresVersionRepository with credentials."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            from src.core.infrastructure.postgres.version_repository import (
+                PostgresVersionRepository,
+            )
+
+            repo = container.get_version_repository()
+
+            assert isinstance(repo, PostgresVersionRepository)
+
+
+class TestAllRepositoriesSingleton:
+    """Tests that all repositories are proper singletons."""
+
+    POSTGRES_ENV = {
+        "REPOSITORY_TYPE": "postgres",
+        "POSTGRES_URL": "postgresql://test:test@localhost:5432/test",
+    }
+
+    def test_all_repositories_are_singletons(self):
+        """Test that getting same repository type returns same instance."""
+        with patch.dict(os.environ, self.POSTGRES_ENV, clear=True):
+            # Get each repository twice
+            page1 = container.get_page_repository()
+            page2 = container.get_page_repository()
+            assert page1 is page2
+
+            source1 = container.get_source_repository()
+            source2 = container.get_source_repository()
+            assert source1 is source2
+
+            code1 = container.get_code_example_repository()
+            code2 = container.get_code_example_repository()
+            assert code1 is code2
+
+            project1 = container.get_project_repository()
+            project2 = container.get_project_repository()
+            assert project1 is project2
+
+            task1 = container.get_task_repository()
+            task2 = container.get_task_repository()
+            assert task1 is task2
+
+            settings1 = container.get_settings_repository()
+            settings2 = container.get_settings_repository()
+            assert settings1 is settings2
+
+            version1 = container.get_version_repository()
+            version2 = container.get_version_repository()
+            assert version1 is version2

@@ -200,6 +200,46 @@ The reset script safely removes all tables, functions, triggers, and policies wi
 
 </details>
 
+## 🗄️ Database Backend Options
+
+Archon supports multiple database backends. By default, it uses Supabase, but you can also use PostgreSQL directly.
+
+### Supabase (Default)
+
+The standard setup uses Supabase (cloud or local). Follow the [Quick Start](#quick-start) instructions above.
+
+### PostgreSQL Direct Connection
+
+If you prefer to use PostgreSQL directly without Supabase:
+
+1. **Set up PostgreSQL with pgvector**:
+   ```bash
+   # Ensure pgvector extension is installed
+   CREATE EXTENSION IF NOT EXISTS vector;
+   ```
+
+2. **Run migrations**: Execute `migration/complete_setup.sql` in your PostgreSQL database.
+
+3. **Configure environment**:
+   ```bash
+   # In your .env file:
+   REPOSITORY_TYPE=postgres
+
+   # Option 1: Full connection URL
+   POSTGRES_URL=postgresql://user:password@localhost:5432/archon
+
+   # Option 2: Individual parameters
+   POSTGRES_HOST=localhost
+   POSTGRES_PORT=5432
+   POSTGRES_DB=archon
+   POSTGRES_USER=postgres
+   POSTGRES_PASSWORD=your_password
+   ```
+
+4. **Start services**: `docker compose up --build -d`
+
+**Note**: When using `REPOSITORY_TYPE=postgres`, Archon uses asyncpg for all database operations. The Supabase client is not used.
+
 ## 📚 Documentation
 
 ### Core Services
