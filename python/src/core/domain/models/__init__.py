@@ -10,6 +10,7 @@ from .crawled_page import CrawledPage
 from .document_version import DocumentVersion
 from .page_metadata import PageMetadata
 from .project import Project, ProjectStats
+from .project_source import ProjectSource
 from .search_result import SearchResult
 from .setting import Setting
 from .source import Source
@@ -22,6 +23,7 @@ __all__ = [
     "DocumentVersion",
     "PageMetadata",
     "Project",
+    "ProjectSource",
     "ProjectStats",
     "SearchResult",
     "Setting",

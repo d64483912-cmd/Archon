@@ -17,6 +17,8 @@ from typing import Any
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
+from src.core import get_project_repository
+
 from .base_agent import ArchonDependencies, BaseAgent
 from .mcp_client import get_mcp_client
 
@@ -147,18 +149,13 @@ class DocumentAgent(BaseAgent[DocumentDependencies, DocumentOperation]):
                 if not ctx.deps.project_id:
                     return "No project is currently selected. Please specify a project or create one first to manage documents."
 
-                supabase = get_supabase_client()
-                response = (
-                    supabase.table("archon_projects")
-                    .select("docs")
-                    .eq("id", ctx.deps.project_id)
-                    .execute()
-                )
+                project_repository = get_project_repository()
+                project = await project_repository.get_by_id(ctx.deps.project_id)
 
-                if not response.data:
+                if not project:
                     return "No project found with the given ID."
 
-                docs = response.data[0].get("docs", [])
+                docs = project.docs if isinstance(project.docs, list) else []
                 if not docs:
                     return "No documents found in this project."
 
@@ -178,18 +175,13 @@ class DocumentAgent(BaseAgent[DocumentDependencies, DocumentOperation]):
         async def get_document(ctx: RunContext[DocumentDependencies], document_title: str) -> str:
             """Get the content of a specific document by title."""
             try:
-                supabase = get_supabase_client()
-                response = (
-                    supabase.table("archon_projects")
-                    .select("docs")
-                    .eq("id", ctx.deps.project_id)
-                    .execute()
-                )
+                project_repository = get_project_repository()
+                project = await project_repository.get_by_id(ctx.deps.project_id)
 
-                if not response.data:
+                if not project:
                     return "No project found."
 
-                docs = response.data[0].get("docs", [])
+                docs = project.docs if isinstance(project.docs, list) else []
                 matching_docs = [
                     doc for doc in docs if document_title.lower() in doc.get("title", "").lower()
                 ]
@@ -250,7 +242,7 @@ class DocumentAgent(BaseAgent[DocumentDependencies, DocumentOperation]):
                 from ..services.projects.document_service import DocumentService
 
                 doc_service = DocumentService()
-                success, result_data = doc_service.add_document(
+                success, result_data = await doc_service.add_document(
                     project_id=ctx.deps.project_id,
                     document_type=document_type,
                     title=title,

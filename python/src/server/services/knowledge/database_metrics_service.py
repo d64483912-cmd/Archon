@@ -7,6 +7,12 @@ Handles retrieval of database statistics and metrics.
 from datetime import datetime
 from typing import Any
 
+from src.core import (
+    get_code_example_repository,
+    get_page_repository,
+    get_source_repository,
+)
+
 from ...config.logfire_config import safe_logfire_error, safe_logfire_info
 
 
@@ -15,14 +21,23 @@ class DatabaseMetricsService:
     Service for retrieving database metrics and statistics.
     """
 
-    def __init__(self, supabase_client):
+    def __init__(
+        self,
+        source_repository=None,
+        page_repository=None,
+        code_example_repository=None,
+    ):
         """
         Initialize the database metrics service.
 
         Args:
-            supabase_client: The Supabase client for database operations
+            source_repository: Repository for source operations
+            page_repository: Repository for page operations
+            code_example_repository: Repository for code example operations
         """
-        self.supabase = supabase_client
+        self.source_repository = source_repository or get_source_repository()
+        self.page_repository = page_repository or get_page_repository()
+        self.code_example_repository = code_example_repository or get_code_example_repository()
 
     async def get_metrics(self) -> dict[str, Any]:
         """
@@ -34,30 +49,19 @@ class DatabaseMetricsService:
         try:
             safe_logfire_info("Getting database metrics")
 
-            # Get counts from various tables
+            # Get counts from various tables using repositories
             metrics = {}
 
             # Sources count
-            sources_result = (
-                self.supabase.table("archon_sources").select("*", count="exact").execute()
-            )
-            metrics["sources_count"] = sources_result.count if sources_result.count else 0
+            metrics["sources_count"] = await self.source_repository.count_sources()
 
             # Crawled pages count
-            pages_result = (
-                self.supabase.table("archon_crawled_pages").select("*", count="exact").execute()
-            )
-            metrics["pages_count"] = pages_result.count if pages_result.count else 0
+            metrics["pages_count"] = await self.page_repository.count_pages()
 
             # Code examples count
             try:
-                code_examples_result = (
-                    self.supabase.table("archon_code_examples").select("*", count="exact").execute()
-                )
-                metrics["code_examples_count"] = (
-                    code_examples_result.count if code_examples_result.count else 0
-                )
-            except:
+                metrics["code_examples_count"] = await self.code_example_repository.count_code_examples()
+            except Exception:
                 metrics["code_examples_count"] = 0
 
             # Add timestamp
@@ -90,30 +94,30 @@ class DatabaseMetricsService:
         try:
             stats = {}
 
-            # Get knowledge type distribution
-            knowledge_types_result = (
-                self.supabase.table("archon_sources").select("metadata->knowledge_type").execute()
-            )
+            # Get all sources and process for statistics
+            all_sources = await self.source_repository.get_all_sources()
 
-            if knowledge_types_result.data:
-                type_counts = {}
-                for row in knowledge_types_result.data:
-                    ktype = row.get("knowledge_type", "unknown")
+            # Get knowledge type distribution from metadata
+            if all_sources:
+                type_counts: dict[str, int] = {}
+                for source in all_sources:
+                    ktype = source.metadata.get("knowledge_type", "unknown") if source.metadata else "unknown"
                     type_counts[ktype] = type_counts.get(ktype, 0) + 1
                 stats["knowledge_type_distribution"] = type_counts
 
-            # Get recent activity
-            recent_sources = (
-                self.supabase.table("archon_sources")
-                .select("source_id, created_at")
-                .order("created_at", desc=True)
-                .limit(5)
-                .execute()
-            )
+            # Get recent sources (sorted by created_at, limit 5)
+            sorted_sources = sorted(
+                [s for s in all_sources if s.created_at],
+                key=lambda s: s.created_at,
+                reverse=True,
+            )[:5]
 
             stats["recent_sources"] = [
-                {"source_id": s["source_id"], "created_at": s["created_at"]}
-                for s in (recent_sources.data or [])
+                {
+                    "source_id": s.source_id,
+                    "created_at": s.created_at.isoformat() if s.created_at else None,
+                }
+                for s in sorted_sources
             ]
 
             return stats

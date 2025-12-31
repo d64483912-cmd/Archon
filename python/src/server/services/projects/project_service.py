@@ -11,10 +11,14 @@ or in-memory backends based on REPOSITORY_TYPE environment variable.
 
 from typing import Any
 
-from src.core import get_project_repository
+from src.core import (
+    get_project_repository,
+    get_project_source_repository,
+    get_source_repository,
+    get_task_repository,
+)
 from src.core.domain.interfaces import IProjectRepository
 from src.core.domain.models import Project
-from src.server.utils import get_supabase_client
 
 from ...config.logfire_config import get_logger
 
@@ -27,19 +31,17 @@ class ProjectService:
     def __init__(
         self,
         project_repository: IProjectRepository | None = None,
-        supabase_client=None,
     ):
         """
         Initialize with optional repository.
 
         Args:
             project_repository: Repository for project operations. If None, uses container.
-            supabase_client: Legacy Supabase client for cross-table queries (sources).
         """
         self.project_repository = project_repository or get_project_repository()
-        # Keep supabase_client for cross-table queries (project_sources, sources)
-        # These will be refactored when source repositories are implemented
-        self._supabase_client = supabase_client or get_supabase_client()
+        self.source_repository = get_source_repository()
+        self.project_source_repository = get_project_source_repository()
+        self.task_repository = get_task_repository()
 
     async def create_project(
         self, title: str, github_repo: str = None
@@ -174,47 +176,51 @@ class ProjectService:
                     "updated_at": project.updated_at,
                 }
 
-                # Get linked sources (cross-table query - will be refactored with source repository)
+                # Get linked sources using repositories
                 technical_sources = []
                 business_sources = []
 
                 try:
-                    # Get source IDs from project_sources table
-                    sources_response = (
-                        self._supabase_client.table("archon_project_sources")
-                        .select("source_id, notes")
-                        .eq("project_id", project.id)
-                        .execute()
+                    # Get source IDs by type from project_sources table
+                    technical_source_ids = await self.project_source_repository.get_sources_by_type(
+                        project.id, "technical"
                     )
-
-                    # Collect source IDs by type
-                    technical_source_ids = []
-                    business_source_ids = []
-
-                    for source_link in sources_response.data:
-                        if source_link.get("notes") == "technical":
-                            technical_source_ids.append(source_link["source_id"])
-                        elif source_link.get("notes") == "business":
-                            business_source_ids.append(source_link["source_id"])
+                    business_source_ids = await self.project_source_repository.get_sources_by_type(
+                        project.id, "business"
+                    )
 
                     # Fetch full source objects
                     if technical_source_ids:
-                        tech_sources_response = (
-                            self._supabase_client.table("archon_sources")
-                            .select("*")
-                            .in_("source_id", technical_source_ids)
-                            .execute()
+                        tech_sources = await self.source_repository.get_sources_by_ids(
+                            technical_source_ids
                         )
-                        technical_sources = tech_sources_response.data
+                        technical_sources = [
+                            {
+                                "source_id": s.source_id,
+                                "source_url": s.source_url,
+                                "title": s.title,
+                                "source_display_name": s.source_display_name,
+                                "crawl_status": s.crawl_status,
+                                "last_crawled": s.last_crawled.isoformat() if s.last_crawled else None,
+                            }
+                            for s in tech_sources
+                        ]
 
                     if business_source_ids:
-                        biz_sources_response = (
-                            self._supabase_client.table("archon_sources")
-                            .select("*")
-                            .in_("source_id", business_source_ids)
-                            .execute()
+                        biz_sources = await self.source_repository.get_sources_by_ids(
+                            business_source_ids
                         )
-                        business_sources = biz_sources_response.data
+                        business_sources = [
+                            {
+                                "source_id": s.source_id,
+                                "source_url": s.source_url,
+                                "title": s.title,
+                                "source_display_name": s.source_display_name,
+                                "crawl_status": s.crawl_status,
+                                "last_crawled": s.last_crawled.isoformat() if s.last_crawled else None,
+                            }
+                            for s in biz_sources
+                        ]
 
                 except Exception as e:
                     logger.warning(
@@ -246,15 +252,10 @@ class ProjectService:
             if not exists:
                 return False, {"error": f"Project with ID {project_id} not found"}
 
-            # Get task count for reporting (cross-table query)
+            # Get task count for reporting using task repository
             try:
-                tasks_response = (
-                    self._supabase_client.table("archon_tasks")
-                    .select("id")
-                    .eq("project_id", project_id)
-                    .execute()
-                )
-                tasks_count = len(tasks_response.data) if tasks_response.data else 0
+                tasks = await self.task_repository.get_by_project(project_id)
+                tasks_count = len(tasks) if tasks else 0
             except Exception:
                 tasks_count = 0
 

@@ -9,7 +9,8 @@ AI-assisted documentation generation and progress tracking.
 from datetime import UTC, datetime
 from typing import Any
 
-from src.server.utils import get_supabase_client
+from src.core import get_project_repository
+from src.core.domain.models import Project
 
 from ...config.logfire_config import get_logger
 
@@ -19,9 +20,9 @@ logger = get_logger(__name__)
 class ProjectCreationService:
     """Service class for advanced project creation with AI assistance"""
 
-    def __init__(self, supabase_client=None):
-        """Initialize with optional supabase client"""
-        self.supabase_client = supabase_client or get_supabase_client()
+    def __init__(self, project_repository=None):
+        """Initialize with optional project repository"""
+        self.project_repository = project_repository or get_project_repository()
 
     async def create_project_with_ai(
         self,
@@ -50,31 +51,23 @@ class ProjectCreationService:
         try:
             # Database setup step
 
-            # Create basic project structure
-            project_data = {
-                "title": title,
-                "description": description or "",
-                "github_repo": github_repo,
-                "created_at": datetime.now(UTC).isoformat(),
-                "updated_at": datetime.now(UTC).isoformat(),
-                "docs": [],  # Empty docs array to start - PRD will be added here by DocumentAgent
-                "features": kwargs.get("features", {}),
-                "data": kwargs.get("data", {}),
-            }
+            # Create project model
+            project = Project(
+                title=title,
+                description=description or "",
+                github_repo=github_repo,
+                docs=[],  # Empty docs array to start - PRD will be added here by DocumentAgent
+                features=kwargs.get("features", []),
+                data=kwargs.get("data", []),
+                pinned=kwargs.get("pinned", False),
+            )
 
-            # Add any additional fields from kwargs
-            for key in ["pinned"]:
-                if key in kwargs:
-                    project_data[key] = kwargs[key]
+            # Create the project in database using repository
+            created_project = await self.project_repository.create(project)
+            if not created_project:
+                raise RuntimeError(f"Failed to create project '{title}'")
 
-            # Create the project in database
-            response = self.supabase_client.table("archon_projects").insert(project_data).execute()
-            if hasattr(response, "error") and response.error:
-                raise RuntimeError(f"Supabase insert failed for project '{title}': {response.error}")
-            if not response.data:
-                raise RuntimeError(f"Insert returned no data for project '{title}'")
-
-            project_id = response.data[0]["id"]
+            project_id = created_project.id
             logger.info(f"Created project {project_id} in database")
 
             # AI processing step
@@ -85,31 +78,24 @@ class ProjectCreationService:
             )
 
             # Final success - fetch complete project data
-            final_project_response = (
-                self.supabase_client.table("archon_projects")
-                .select("*")
-                .eq("id", project_id)
-                .execute()
-            )
-            if final_project_response.data:
-                final_project = final_project_response.data[0]
+            final_project = await self.project_repository.get_by_id(project_id)
 
+            if final_project:
                 # Prepare project data for frontend
                 project_data_for_frontend = {
-                    "id": final_project["id"],
-                    "title": final_project["title"],
-                    "description": final_project.get("description", ""),
-                    "github_repo": final_project.get("github_repo"),
-                    "created_at": final_project["created_at"],
-                    "updated_at": final_project["updated_at"],
-                    "docs": final_project.get("docs", []),  # PRD documents will be here
-                    "features": final_project.get("features", {}),
-                    "data": final_project.get("data", {}),
-                    "pinned": final_project.get("pinned", False),
+                    "id": final_project.id,
+                    "title": final_project.title,
+                    "description": final_project.description or "",
+                    "github_repo": final_project.github_repo,
+                    "created_at": final_project.created_at,
+                    "updated_at": final_project.updated_at,
+                    "docs": final_project.docs if isinstance(final_project.docs, list) else [],
+                    "features": final_project.features if isinstance(final_project.features, list) else [],
+                    "data": final_project.data if isinstance(final_project.data, list) else [],
+                    "pinned": final_project.pinned or False,
                     "technical_sources": [],  # Empty initially
                     "business_sources": [],  # Empty initially
                 }
-
 
                 return True, {
                     "project_id": project_id,
@@ -118,7 +104,6 @@ class ProjectCreationService:
                 }
             else:
                 # Fallback if we can't fetch the project
-
                 return True, {"project_id": project_id, "ai_documentation_generated": ai_success}
 
         except Exception as e:

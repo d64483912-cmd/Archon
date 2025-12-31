@@ -308,6 +308,38 @@ class TestPostgresRepositoryInstantiation:
             assert isinstance(repo, PostgresVersionRepository)
 
 
+class TestSupabaseRepositoryInstantiation:
+    """Tests for Supabase repository instantiation with credentials."""
+
+    SUPABASE_ENV = {
+        "REPOSITORY_TYPE": "supabase",
+        "SUPABASE_URL": "https://test.supabase.co",
+        "SUPABASE_SERVICE_KEY": "test-service-key",
+    }
+
+    def test_get_supabase_project_repository(self):
+        """Test getting SupabaseProjectRepository with credentials."""
+        with patch.dict(os.environ, self.SUPABASE_ENV, clear=True):
+            from src.core.infrastructure.supabase.project_repository import (
+                SupabaseProjectRepository,
+            )
+
+            repo = container.get_project_repository()
+
+            assert isinstance(repo, SupabaseProjectRepository)
+
+    def test_get_supabase_task_repository(self):
+        """Test getting SupabaseTaskRepository with credentials."""
+        with patch.dict(os.environ, self.SUPABASE_ENV, clear=True):
+            from src.core.infrastructure.supabase.task_repository import (
+                SupabaseTaskRepository,
+            )
+
+            repo = container.get_task_repository()
+
+            assert isinstance(repo, SupabaseTaskRepository)
+
+
 class TestAllRepositoriesSingleton:
     """Tests that all repositories are proper singletons."""
 

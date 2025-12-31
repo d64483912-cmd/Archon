@@ -15,7 +15,12 @@ from pydantic import BaseModel
 
 # Import logging
 from ..config.logfire_config import logfire
-from src.core import get_settings_repository
+from src.core import (
+    get_page_repository,
+    get_project_repository,
+    get_settings_repository,
+    get_task_repository,
+)
 
 from ..services.credential_service import credential_service, initialize_credentials
 from ..utils import get_supabase_client
@@ -285,33 +290,26 @@ async def database_metrics():
     """Get database metrics and statistics."""
     try:
         logfire.info("Getting database metrics")
-        supabase_client = get_supabase_client()
+
+        # Get repositories
+        project_repo = get_project_repository()
+        task_repo = get_task_repository()
+        page_repo = get_page_repository()
+        settings_repo = get_settings_repository()
 
         # Get various table counts
         tables_info = {}
 
-        # Get projects count
-        projects_response = (
-            supabase_client.table("archon_projects").select("id", count="exact").execute()
-        )
-        tables_info["projects"] = (
-            projects_response.count if projects_response.count is not None else 0
-        )
+        # Get projects count using repository
+        tables_info["projects"] = await project_repo.count()
 
-        # Get tasks count
-        tasks_response = supabase_client.table("archon_tasks").select("id", count="exact").execute()
-        tables_info["tasks"] = tasks_response.count if tasks_response.count is not None else 0
+        # Get tasks count using repository
+        tables_info["tasks"] = await task_repo.count()
 
-        # Get crawled pages count
-        pages_response = (
-            supabase_client.table("archon_crawled_pages").select("id", count="exact").execute()
-        )
-        tables_info["crawled_pages"] = (
-            pages_response.count if pages_response.count is not None else 0
-        )
+        # Get crawled pages count using repository
+        tables_info["crawled_pages"] = await page_repo.count_pages()
 
         # Get settings count using repository
-        settings_repo = get_settings_repository()
         tables_info["settings"] = await settings_repo.count_settings()
 
         total_records = sum(tables_info.values())

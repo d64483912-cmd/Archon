@@ -1244,7 +1244,7 @@ async def get_database_metrics():
     """Get database metrics and statistics."""
     try:
         # Use DatabaseMetricsService
-        service = DatabaseMetricsService(get_supabase_client())
+        service = DatabaseMetricsService()
         metrics = await service.get_metrics()
         return metrics
     except Exception as e:

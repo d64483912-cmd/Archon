@@ -1,12 +1,16 @@
 """
 Document Storage Service
 
-Handles storage of documents in Supabase with parallel processing support.
+Handles storage of documents with parallel processing support.
+Uses IPageRepository for database abstraction.
 """
 
 import asyncio
 import os
 from typing import Any
+
+from src.core import get_page_repository
+from src.core.domain.models import CrawledPage
 
 from ...config.logfire_config import safe_span, search_logger
 from ..embeddings.contextual_embedding_service import generate_contextual_embeddings_batch
@@ -14,7 +18,7 @@ from ..embeddings.embedding_service import create_embeddings_batch
 
 
 async def add_documents_to_supabase(
-    client,
+    client,  # Deprecated - kept for backward compatibility, ignored
     urls: list[str],
     chunk_numbers: list[int],
     contents: list[str],
@@ -26,6 +30,7 @@ async def add_documents_to_supabase(
     provider: str | None = None,
     cancellation_check: Any | None = None,
     url_to_page_id: dict[str, str] | None = None,
+    page_repository=None,  # Use this instead of client
 ) -> dict[str, int]:
     """
     Add documents to Supabase with threading optimizations.
@@ -43,6 +48,9 @@ async def add_documents_to_supabase(
         progress_callback: Optional async callback function for progress reporting
         provider: Optional provider override for embeddings
     """
+    # Get page repository (ignoring deprecated client parameter)
+    repo = page_repository or get_page_repository()
+
     with safe_span(
         "add_documents_to_supabase", total_documents=len(contents), batch_size=batch_size
     ) as span:
@@ -101,7 +109,7 @@ async def add_documents_to_supabase(
                             raise
 
                     batch_urls = unique_urls[i : i + delete_batch_size]
-                    client.table("archon_crawled_pages").delete().in_("url", batch_urls).execute()
+                    await repo.delete_chunks_by_url(batch_urls)
                     # Yield control to allow other async operations
                     if i + delete_batch_size < len(unique_urls):
                         await asyncio.sleep(0.05)  # Reduced pause between delete batches
@@ -131,7 +139,7 @@ async def add_documents_to_supabase(
 
                 batch_urls = unique_urls[i : i + fallback_batch_size]
                 try:
-                    client.table("archon_crawled_pages").delete().in_("url", batch_urls).execute()
+                    await repo.delete_chunks_by_url(batch_urls)
                     await asyncio.sleep(0.05)  # Rate limit to prevent overwhelming
                 except Exception as inner_e:
                     search_logger.error(
@@ -383,39 +391,42 @@ async def add_documents_to_supabase(
                     )
                     continue
 
-                # Determine the correct embedding column based on dimension
+                # Determine the embedding dimension
                 embedding_dim = len(embedding) if isinstance(embedding, list) else len(embedding.tolist())
-                embedding_column = None
-                
-                if embedding_dim == 768:
-                    embedding_column = "embedding_768"
-                elif embedding_dim == 1024:
-                    embedding_column = "embedding_1024"
-                elif embedding_dim == 1536:
-                    embedding_column = "embedding_1536"
-                elif embedding_dim == 3072:
-                    embedding_column = "embedding_3072"
-                else:
-                    # Default to closest supported dimension
-                    search_logger.warning(f"Unsupported embedding dimension {embedding_dim}, using embedding_1536")
-                    embedding_column = "embedding_1536"
-                
+                if embedding_dim not in (768, 1024, 1536, 3072):
+                    search_logger.warning(f"Unsupported embedding dimension {embedding_dim}, using 1536")
+
                 # Get page_id for this URL if available
                 page_id = url_to_page_id.get(batch_urls[j]) if url_to_page_id else None
 
-                data = {
-                    "url": batch_urls[j],
-                    "chunk_number": batch_chunk_numbers[j],
-                    "content": text,  # Use the successful text
-                    "metadata": {"chunk_size": len(text), **batch_metadatas[j]},
-                    "source_id": source_id,
-                    embedding_column: embedding,  # Use the successful embedding with correct column
-                    "llm_chat_model": llm_chat_model,  # Add LLM model tracking
-                    "embedding_model": embedding_model_name,  # Add embedding model tracking
-                    "embedding_dimension": embedding_dim,  # Add dimension tracking
-                    "page_id": page_id,  # Link chunk to page
-                }
-                batch_data.append(data)
+                # Create CrawledPage object for repository insertion
+                chunk = CrawledPage(
+                    url=batch_urls[j],
+                    chunk_number=batch_chunk_numbers[j],
+                    content=text,  # Use the successful text
+                    metadata={
+                        "chunk_size": len(text),
+                        "llm_chat_model": llm_chat_model,
+                        **batch_metadatas[j]
+                    },
+                    source_id=source_id,
+                    embedding_model=embedding_model_name,
+                    embedding_dimension=embedding_dim,
+                    page_id=page_id,
+                )
+                # Set the appropriate embedding field based on dimension
+                if embedding_dim == 768:
+                    chunk.embedding_768 = embedding
+                elif embedding_dim == 1024:
+                    chunk.embedding_1024 = embedding
+                elif embedding_dim == 1536:
+                    chunk.embedding_1536 = embedding
+                elif embedding_dim == 3072:
+                    chunk.embedding_3072 = embedding
+                else:
+                    chunk.embedding_1536 = embedding  # Fallback
+
+                batch_data.append(chunk)
 
             # Insert batch with retry logic - no progress reporting
 
@@ -439,8 +450,8 @@ async def add_documents_to_supabase(
                         raise
 
                 try:
-                    client.table("archon_crawled_pages").insert(batch_data).execute()
-                    total_chunks_stored += len(batch_data)
+                    inserted_count = await repo.insert_chunks_batch(batch_data)
+                    total_chunks_stored += inserted_count
 
                     # Increment completed batches and report simple progress
                     completed_batches += 1
@@ -497,12 +508,12 @@ async def add_documents_to_supabase(
                                     raise
 
                             try:
-                                client.table("archon_crawled_pages").insert(record).execute()
+                                await repo.insert_chunk(record)
                                 successful_inserts += 1
                                 total_chunks_stored += 1
                             except Exception as individual_error:
                                 search_logger.error(
-                                    f"Failed individual insert for {record['url']}: {individual_error}"
+                                    f"Failed individual insert for {record.url}: {individual_error}"
                                 )
 
                         search_logger.info(

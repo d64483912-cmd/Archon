@@ -102,7 +102,7 @@ async def list_projects(
         if include_content:
             # Use SourceLinkingService to format projects with sources
             source_service = SourceLinkingService()
-            formatted_projects = source_service.format_projects_with_sources(result["projects"])
+            formatted_projects = await source_service.format_projects_with_sources(result["projects"])
         else:
             # Lightweight response doesn't need source formatting
             formatted_projects = result["projects"]
@@ -452,10 +452,10 @@ async def update_project(project_id: str, request: UpdateProjectRequest):
         project = result["project"]
 
         # Handle source updates using SourceLinkingService
-        source_service = SourceLinkingService(supabase_client)
+        source_service = SourceLinkingService()
 
         if request.technical_sources is not None or request.business_sources is not None:
-            source_success, source_result = source_service.update_project_sources(
+            source_success, source_result = await source_service.update_project_sources(
                 project_id=project_id,
                 technical_sources=request.technical_sources,
                 business_sources=request.business_sources,
@@ -469,7 +469,7 @@ async def update_project(project_id: str, request: UpdateProjectRequest):
                 logfire.warning(f"Failed to update some sources: {source_result}")
 
         # Format project response with sources using SourceLinkingService
-        formatted_project = source_service.format_project_with_sources(project)
+        formatted_project = await source_service.format_project_with_sources(project)
 
         logfire.info(
             f"Project updated successfully | project_id={project_id} | title={project.get('title')} | technical_sources={len(formatted_project.get('technical_sources', []))} | business_sources={len(formatted_project.get('business_sources', []))}"
@@ -968,7 +968,7 @@ async def list_project_documents(project_id: str, include_content: bool = False)
 
         # Use DocumentService to list documents
         document_service = DocumentService()
-        success, result = document_service.list_documents(project_id, include_content=include_content)
+        success, result = await document_service.list_documents(project_id, include_content=include_content)
 
         if not success:
             if "not found" in result.get("error", "").lower():
@@ -999,7 +999,7 @@ async def create_project_document(project_id: str, request: CreateDocumentReques
 
         # Use DocumentService to create document
         document_service = DocumentService()
-        success, result = document_service.add_document(
+        success, result = await document_service.add_document(
             project_id=project_id,
             document_type=request.document_type,
             title=request.title,
@@ -1035,7 +1035,7 @@ async def get_project_document(project_id: str, doc_id: str):
 
         # Use DocumentService to get document
         document_service = DocumentService()
-        success, result = document_service.get_document(project_id, doc_id)
+        success, result = await document_service.get_document(project_id, doc_id)
 
         if not success:
             if "not found" in result.get("error", "").lower():
@@ -1075,7 +1075,7 @@ async def update_project_document(project_id: str, doc_id: str, request: UpdateD
 
         # Use DocumentService to update document
         document_service = DocumentService()
-        success, result = document_service.update_document(project_id, doc_id, update_fields)
+        success, result = await document_service.update_document(project_id, doc_id, update_fields)
 
         if not success:
             if "not found" in result.get("error", "").lower():
@@ -1104,7 +1104,7 @@ async def delete_project_document(project_id: str, doc_id: str):
 
         # Use DocumentService to delete document
         document_service = DocumentService()
-        success, result = document_service.delete_document(project_id, doc_id)
+        success, result = await document_service.delete_document(project_id, doc_id)
 
         if not success:
             if "not found" in result.get("error", "").lower():

@@ -10,6 +10,7 @@ from .code_example_repository import ICodeExampleRepository
 from .embedding_service import EmbeddingError, IEmbeddingService
 from .page_repository import IPageRepository
 from .project_repository import IProjectRepository
+from .project_source_repository import IProjectSourceRepository
 from .settings_repository import ISettingsRepository
 from .source_repository import ISourceRepository
 from .task_repository import ITaskRepository
@@ -19,6 +20,7 @@ __all__ = [
     "ICodeExampleRepository",
     "IPageRepository",
     "IProjectRepository",
+    "IProjectSourceRepository",
     "ISettingsRepository",
     "ISourceRepository",
     "ITaskRepository",

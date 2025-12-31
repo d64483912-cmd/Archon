@@ -280,18 +280,29 @@ async def _check_database_schema():
         return _schema_check_cache["result"]
 
     try:
-        from .services.client_manager import get_supabase_client
+        from src.core import get_source_repository
 
-        client = get_supabase_client()
+        source_repository = get_source_repository()
 
-        # Try to query the new columns directly - if they exist, schema is up to date
-        client.table('archon_sources').select('source_url, source_display_name').limit(1).execute()
+        # Use repository health check which tests connectivity and basic operations
+        # This validates that required columns exist since repository operations use them
+        is_healthy = await source_repository.health_check()
 
-        # Cache successful result permanently
-        _schema_check_cache["valid"] = True
-        _schema_check_cache["checked_at"] = current_time
-
-        return {"valid": True, "message": "Schema is up to date"}
+        if is_healthy:
+            # Cache successful result permanently
+            _schema_check_cache["valid"] = True
+            _schema_check_cache["checked_at"] = current_time
+            return {"valid": True, "message": "Schema is up to date"}
+        else:
+            # Health check failed - database may not be properly configured
+            result = {
+                "valid": False,
+                "message": "Database health check failed - verify database configuration"
+            }
+            _schema_check_cache["valid"] = False
+            _schema_check_cache["checked_at"] = current_time
+            _schema_check_cache["result"] = result
+            return result
 
     except Exception as e:
         error_msg = str(e).lower()
